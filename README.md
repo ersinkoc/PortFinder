@@ -34,7 +34,7 @@ const port = await findPort();
 console.log(`Found available port: ${port}`);
 
 // Find port with options
-const port = await findPort({
+const apiPort = await findPort({
   start: 8000,
   end: 9000,
   exclude: [8080, 8443],
@@ -62,11 +62,48 @@ console.log(`Found consecutive ports: ${consecutivePorts.join(', ')}`);
 #### Checking port availability
 
 ```javascript
-const { isPortAvailable } = require('@oxog/port-finder');
+const { isPortAvailable, getPortStatus } = require('@oxog/port-finder');
 
 const available = await isPortAvailable(3000);
 console.log(`Port 3000 is ${available ? 'available' : 'in use'}`);
+
+// 'available' | 'in-use' | 'permission-denied' (privileged port without root)
+const status = await getPortStatus(80);
 ```
+
+#### Which addresses are checked
+
+Without a `host` option a port only counts as available if it can be bound on
+every local wildcard and loopback address: `::`, `0.0.0.0`, `127.0.0.1` and
+`::1` (IPv6 addresses are skipped on systems without IPv6). A port that is free
+on `0.0.0.0` can still be taken on `::1` - for example by a dev server listening
+on `localhost` - and `server.listen(port)` would then fail with `EADDRINUSE`.
+
+With `host` set, only that address is checked (host names are resolved once,
+like `server.listen(port, host)` does). A host that cannot be bound at all, such
+as an address that does not belong to this machine, rejects with
+`CHECK_FAILED` instead of reporting every port as taken.
+
+#### Avoiding races: reserving a port
+
+`findPort()` reports that a port was free when it was checked. Another process,
+or a concurrent `findPort()` call, can take it before you use it. To close that
+gap, reserve the port: the reservation keeps a socket bound until you release
+it, and every search in the same process skips reserved ports, so concurrent
+`reservePort()` calls never return the same port.
+
+```javascript
+const http = require('http');
+const { reservePort } = require('@oxog/port-finder');
+
+const reservation = await reservePort({ start: 8000 });
+// ... hand reservation.port to whatever needs to know it ...
+await reservation.release(); // release right before binding
+http.createServer(handler).listen(reservation.port);
+```
+
+The holding socket does not keep the process alive, and `release()` can be
+called more than once.
 
 ### CLI Usage
 
@@ -87,13 +124,19 @@ port-finder --validators common-ports,privileged
 port-finder --count 5 --json
 ```
 
+`--check` exits with 0 when the port is available and 1 when it is in use or
+not permitted; every other error (invalid or unknown options, no port found)
+also exits with 1 and prints `Error: ...` (or a JSON `error` object with
+`--json`) to stderr.
+
 ### CLI Options
 
 - `-h, --help` - Show help message
+- `-V, --version` - Show the version number
 - `-s, --start <port>` - Starting port (default: 3000)
 - `-e, --end <port>` - Ending port (default: 65535)
 - `-x, --exclude <ports>` - Comma-separated list of ports to exclude
-- `-H, --host <host>` - Host to bind (default: 0.0.0.0)
+- `-H, --host <host>` - Host to check (default: all local wildcard and loopback addresses)
 - `-c, --count <n>` - Number of ports to find (default: 1)
 - `--consecutive` - Find consecutive ports
 - `-v, --validators <names>` - Comma-separated list of validators
@@ -110,7 +153,7 @@ port-finder --count 5 --json
 ### Custom Validators
 
 ```javascript
-const { addValidator, findPort } = require('@oxog/port-finder');
+const { addValidator, removeValidator, findPort } = require('@oxog/port-finder');
 
 // Add a custom validator
 addValidator('even-only', (port) => port % 2 === 0);
@@ -140,6 +183,15 @@ Finds multiple available ports.
 
 Checks if a specific port is available.
 
+#### `getPortStatus(port: number, host?: string): Promise<'available' | 'in-use' | 'permission-denied'>`
+
+Like `isPortAvailable`, but tells a port in use (`EADDRINUSE`) apart from one
+this process may not bind (`EACCES`/`EPERM`, usually a privileged port).
+
+#### `reservePort(options?: PortFinderOptions): Promise<PortReservation>`
+
+Finds an available port and keeps it bound until `reservation.release()`.
+
 #### `addValidator(name: string, validate: (port: number) => boolean): void`
 
 Adds a custom validator.
@@ -155,14 +207,20 @@ interface PortFinderOptions {
   start?: number;       // Starting port (default: 3000)
   end?: number;         // Ending port (default: 65535)
   exclude?: number[];   // Ports to exclude from search
-  host?: string;        // Host to bind (default: '0.0.0.0')
+  host?: string;        // Host to check (default: all wildcard + loopback addresses)
   consecutive?: boolean; // For findPorts, whether ports must be consecutive
   validators?: string[]; // Named validators to apply
 }
 
+interface PortReservation {
+  readonly port: number;
+  readonly host: string | undefined;
+  release(): Promise<void>;
+}
+
 class PortFinderError extends Error {
   code: string;
-  details?: any;
+  details?: unknown;
 }
 ```
 
@@ -170,11 +228,15 @@ class PortFinderError extends Error {
 
 All errors thrown by this package are instances of `PortFinderError` with specific error codes:
 
-- `INVALID_PORT` - Invalid port number
-- `INVALID_RANGE` - Invalid port range
+- `INVALID_PORT` - Invalid port number (not an integer between 1 and 65535)
+- `INVALID_RANGE` - Invalid port range (`start` > `end`)
 - `INVALID_COUNT` - Invalid count parameter
+- `INVALID_OPTIONS` - Invalid `exclude`, `host` or `validators` option
+- `INVALID_VALIDATOR` - Invalid name or function passed to `addValidator`/`removeValidator`
+- `UNKNOWN_VALIDATOR` - A validator name that is not registered
 - `NO_AVAILABLE_PORT` - No available port found
 - `INSUFFICIENT_PORTS` - Not enough available ports found
+- `CHECK_FAILED` - The host cannot be used at all (not a local address, cannot be resolved, ...)
 
 ```javascript
 try {
@@ -191,9 +253,9 @@ try {
 This package uses efficient parallel scanning for finding multiple ports:
 
 - Sequential scanning for consecutive port requirements
-- Parallel scanning with configurable concurrency for non-consecutive ports
+- Parallel scanning (100 ports at a time) for non-consecutive ports
 - Early termination when enough ports are found
-- Minimal resource usage with proper cleanup
+- Every probe socket is closed before its result is used
 
 ## Platform Support
 

@@ -5,8 +5,7 @@ module.exports = {
   testMatch: ['**/*.test.ts'],
   collectCoverageFrom: [
     'src/**/*.ts',
-    '!src/**/*.d.ts',
-    '!src/cli.ts'
+    '!src/**/*.d.ts'
   ],
   coverageThreshold: {
     global: {
@@ -18,5 +17,6 @@ module.exports = {
   },
   coverageReporters: ['text', 'lcov', 'html'],
   verbose: true,
+  // Tests bind real sockets; running files one at a time keeps port ranges from colliding.
   maxWorkers: 1
 };

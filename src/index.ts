@@ -1,20 +1,108 @@
-import { PortFinderOptions, PortFinderError } from './types';
-import { checkPort, validatePort, validatePortRange, scanPorts, scanPortsParallel } from './core';
-import { applyValidators } from './validators';
+import { PortFinderOptions, PortFinderError, PortReservation, PortStatus } from './types';
+import {
+  getPortStatus as getStatus,
+  validatePortRange,
+  scanPorts,
+  scanPortsParallel,
+  reserve,
+  reservedPorts
+} from './core';
+import { resolveValidators } from './validators';
 
 const DEFAULT_START_PORT = 3000;
 const DEFAULT_END_PORT = 65535;
-const DEFAULT_HOST = '0.0.0.0';
+
+interface NormalizedOptions {
+  start: number;
+  end: number;
+  exclude: number[];
+  excludeSet: Set<number>;
+  host: string | undefined;
+  validatorNames: string[];
+  validator: ((port: number) => boolean) | undefined;
+  consecutive: boolean;
+}
+
+function invalidOption(message: string, details: unknown): PortFinderError {
+  return new PortFinderError(message, 'INVALID_OPTIONS', details);
+}
+
+/**
+ * Validates every option up front, so mistakes fail fast instead of silently
+ * scanning the wrong ports.
+ */
+function normalizeOptions(options: PortFinderOptions | undefined): NormalizedOptions {
+  if (options === undefined || options === null) {
+    options = {};
+  }
+  if (typeof options !== 'object') {
+    throw invalidOption('Options must be an object', { options });
+  }
+
+  const {
+    start = DEFAULT_START_PORT,
+    end = DEFAULT_END_PORT,
+    exclude = [],
+    host,
+    validators = [],
+    consecutive = false
+  } = options;
+
+  validatePortRange(start, end);
+
+  if (!Array.isArray(exclude)) {
+    throw invalidOption('exclude must be an array of port numbers', { exclude });
+  }
+  for (const port of exclude) {
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      throw invalidOption('exclude must only contain integers between 1 and 65535', { exclude, port });
+    }
+  }
+
+  if (host !== undefined && (typeof host !== 'string' || host.length === 0)) {
+    throw invalidOption('host must be a non-empty string', { host });
+  }
+
+  if (!Array.isArray(validators)) {
+    throw invalidOption('validators must be an array of validator names', { validators });
+  }
+  const resolved = resolveValidators(validators);
+  const validator = resolved.length > 0
+    ? (port: number): boolean => resolved.every((check) => check(port))
+    : undefined;
+
+  return {
+    start,
+    end,
+    exclude,
+    excludeSet: new Set(exclude),
+    host,
+    validatorNames: validators,
+    validator,
+    consecutive: Boolean(consecutive)
+  };
+}
 
 /**
  * Checks if a specific port is available
  * @param port - The port number to check
- * @param host - The host to bind to (default: '0.0.0.0')
- * @returns Promise resolving to true if port is available, false otherwise
+ * @param host - The host to check (default: every local wildcard and loopback address)
+ * @returns Promise resolving to true if the port can be bound, false if it is in use or not permitted
+ * @throws {PortFinderError} `INVALID_PORT`, or `CHECK_FAILED` if the host cannot be bound at all
  */
-export async function isPortAvailable(port: number, host: string = DEFAULT_HOST): Promise<boolean> {
-  validatePort(port);
-  return checkPort(port, host);
+export async function isPortAvailable(port: number, host?: string): Promise<boolean> {
+  return (await getStatus(port, host)) === 'available';
+}
+
+/**
+ * Reports whether a port is `available`, `in-use` or `permission-denied`
+ * (privileged port without the rights to bind it).
+ * @param port - The port number to check
+ * @param host - The host to check (default: every local wildcard and loopback address)
+ * @throws {PortFinderError} `INVALID_PORT`, or `CHECK_FAILED` if the host cannot be bound at all
+ */
+export async function getPortStatus(port: number, host?: string): Promise<PortStatus> {
+  return getStatus(port, host);
 }
 
 /**
@@ -24,20 +112,7 @@ export async function isPortAvailable(port: number, host: string = DEFAULT_HOST)
  * @throws {PortFinderError} If no available port is found
  */
 export async function findPort(options: PortFinderOptions = {}): Promise<number> {
-  const {
-    start = DEFAULT_START_PORT,
-    end = DEFAULT_END_PORT,
-    exclude = [],
-    host = DEFAULT_HOST,
-    validators = []
-  } = options;
-
-  validatePortRange(start, end);
-
-  const excludeSet = new Set(exclude);
-  const validator = validators.length > 0 
-    ? (port: number): boolean => applyValidators(port, validators)
-    : undefined;
+  const { start, end, exclude, excludeSet, host, validatorNames, validator } = normalizeOptions(options);
 
   const results = await scanPortsParallel(start, end, host, excludeSet, validator, 1);
 
@@ -45,7 +120,7 @@ export async function findPort(options: PortFinderOptions = {}): Promise<number>
     throw new PortFinderError(
       `No available port found between ${start} and ${end}`,
       'NO_AVAILABLE_PORT',
-      { start, end, exclude, validators }
+      { start, end, exclude, validators: validatorNames }
     );
   }
 
@@ -68,21 +143,7 @@ export async function findPorts(count: number, options: PortFinderOptions = {}):
     );
   }
 
-  const {
-    start = DEFAULT_START_PORT,
-    end = DEFAULT_END_PORT,
-    exclude = [],
-    host = DEFAULT_HOST,
-    validators = [],
-    consecutive = false
-  } = options;
-
-  validatePortRange(start, end);
-
-  const excludeSet = new Set(exclude);
-  const validator = validators.length > 0 
-    ? (port: number): boolean => applyValidators(port, validators)
-    : undefined;
+  const { start, end, excludeSet, host, validator, consecutive } = normalizeOptions(options);
 
   const results = consecutive
     ? await scanPorts(start, end, host, excludeSet, validator, count, true)
@@ -99,6 +160,53 @@ export async function findPorts(count: number, options: PortFinderOptions = {}):
   return results;
 }
 
+/**
+ * Finds an available port and keeps it bound until `release()` is called.
+ *
+ * `findPort()` only reports that a port was free at the moment it was checked;
+ * another process (or another `findPort()` call) may take it before you use
+ * it. A reservation holds the port with a real socket instead, and every
+ * search in this process skips reserved ports, so concurrent `reservePort()`
+ * calls never return the same port. Call `release()` right before binding
+ * the port yourself.
+ *
+ * The holding socket is unref'd, so a forgotten reservation does not keep the
+ * process alive.
+ * @param options - Port finder options (`consecutive` is ignored)
+ * @throws {PortFinderError} `NO_AVAILABLE_PORT` if every port in the range is taken
+ */
+export async function reservePort(options: PortFinderOptions = {}): Promise<PortReservation> {
+  const { start, end, exclude, excludeSet, host, validatorNames, validator } = normalizeOptions(options);
+
+  const held = await reserve(start, end, host, excludeSet, validator);
+  if (!held) {
+    throw new PortFinderError(
+      `No available port found between ${start} and ${end}`,
+      'NO_AVAILABLE_PORT',
+      { start, end, exclude, validators: validatorNames }
+    );
+  }
+
+  const { port, server } = held;
+  let released: Promise<void> | undefined;
+  return {
+    port,
+    host,
+    release(): Promise<void> {
+      if (!released) {
+        released = new Promise<void>((resolve) => {
+          server.close(() => {
+            reservedPorts.delete(port);
+            resolve();
+          });
+        });
+      }
+      return released;
+    }
+  };
+}
+
+export { VERSION } from './version';
 export { addValidator, removeValidator, getValidator, applyValidators, builtInValidators } from './validators';
 export { validatePort, validatePortRange, checkPort, scanPorts, scanPortsParallel } from './core';
 export * from './types';

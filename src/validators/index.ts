@@ -1,6 +1,8 @@
-import { PortValidator, ValidatorRegistry } from '../types';
+import { PortFinderError, PortValidator, ValidatorRegistry } from '../types';
 
-const validators: ValidatorRegistry = {};
+// A Map instead of a plain object: names such as "constructor", "toString" or
+// "__proto__" must not resolve to Object.prototype members or rewrite the registry.
+const validators = new Map<string, PortValidator>();
 
 const COMMON_PORTS = new Set([
   20, 21, 22, 23, 25, 53, 67, 68, 69, 80, 110, 119, 123, 143, 161, 162,
@@ -21,32 +23,34 @@ export const builtInValidators: ValidatorRegistry = {
   'privileged': (port: number): boolean => port >= 1024
 };
 
+function assertName(name: unknown): asserts name is string {
+  if (typeof name !== 'string' || name.length === 0) {
+    throw new PortFinderError('Validator name must be a non-empty string', 'INVALID_VALIDATOR', { name });
+  }
+}
+
 /**
  * Adds a custom validator to the registry
  * @param name - Unique name for the validator
  * @param validate - Validator function that returns true if port is valid
- * @throws {Error} If name is invalid or validate is not a function
+ * @throws {PortFinderError} If name is invalid or validate is not a function (code `INVALID_VALIDATOR`)
  */
 export function addValidator(name: string, validate: PortValidator): void {
-  if (typeof name !== 'string' || name.length === 0) {
-    throw new Error('Validator name must be a non-empty string');
-  }
+  assertName(name);
   if (typeof validate !== 'function') {
-    throw new Error('Validator must be a function');
+    throw new PortFinderError('Validator must be a function', 'INVALID_VALIDATOR', { name });
   }
-  validators[name] = validate;
+  validators.set(name, validate);
 }
 
 /**
  * Removes a validator from the registry
  * @param name - Name of the validator to remove
- * @throws {Error} If name is invalid
+ * @throws {PortFinderError} If name is invalid (code `INVALID_VALIDATOR`)
  */
 export function removeValidator(name: string): void {
-  if (typeof name !== 'string' || name.length === 0) {
-    throw new Error('Validator name must be a non-empty string');
-  }
-  delete validators[name];
+  assertName(name);
+  validators.delete(name);
 }
 
 /**
@@ -55,7 +59,29 @@ export function removeValidator(name: string): void {
  * @returns The validator function or undefined if not found
  */
 export function getValidator(name: string): PortValidator | undefined {
-  return validators[name] || builtInValidators[name];
+  const custom = validators.get(name);
+  if (custom) {
+    return custom;
+  }
+  if (Object.prototype.hasOwnProperty.call(builtInValidators, name)) {
+    const builtIn = builtInValidators[name];
+    return typeof builtIn === 'function' ? builtIn : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Resolves validator names to functions, failing on the first unknown name.
+ * @throws {PortFinderError} If a name is unknown (code `UNKNOWN_VALIDATOR`)
+ */
+export function resolveValidators(validatorNames: readonly string[]): PortValidator[] {
+  return validatorNames.map((name) => {
+    const validator = getValidator(name);
+    if (!validator) {
+      throw new PortFinderError(`Unknown validator: ${String(name)}`, 'UNKNOWN_VALIDATOR', { name });
+    }
+    return validator;
+  });
 }
 
 /**
@@ -63,17 +89,8 @@ export function getValidator(name: string): PortValidator | undefined {
  * @param port - The port to validate
  * @param validatorNames - Array of validator names to apply
  * @returns True if all validators pass, false otherwise
- * @throws {Error} If any validator name is unknown
+ * @throws {PortFinderError} If any validator name is unknown (code `UNKNOWN_VALIDATOR`)
  */
 export function applyValidators(port: number, validatorNames: string[]): boolean {
-  for (const name of validatorNames) {
-    const validator = getValidator(name);
-    if (!validator) {
-      throw new Error(`Unknown validator: ${name}`);
-    }
-    if (!validator(port)) {
-      return false;
-    }
-  }
-  return true;
+  return resolveValidators(validatorNames).every((validator) => validator(port));
 }

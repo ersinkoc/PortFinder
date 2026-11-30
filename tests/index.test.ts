@@ -1,192 +1,308 @@
-import { findPort, findPorts, isPortAvailable } from '../src/index';
-import { PortFinderError } from '../src/types';
-import { createServer } from 'net';
+import { Server } from 'net';
+import {
+  findPort,
+  findPorts,
+  isPortAvailable,
+  getPortStatus,
+  reservePort,
+  addValidator,
+  removeValidator,
+  PortFinderError,
+  PortFinderOptions,
+  PortReservation
+} from '../src/index';
+import {
+  listen,
+  close,
+  portOf,
+  ephemeralPort,
+  tryListen,
+  openServerHandles,
+  hasIPv6Loopback,
+  privilegedPortsRestricted,
+  itIf
+} from './helpers';
 
-describe('Main API Functions', () => {
-  let servers: any[] = [];
+const ipv6 = hasIPv6Loopback();
+
+async function rejection(promise: Promise<unknown>): Promise<PortFinderError> {
+  try {
+    await promise;
+  } catch (error) {
+    expect(error).toBeInstanceOf(PortFinderError);
+    return error as PortFinderError;
+  }
+  throw new Error('expected the promise to reject');
+}
+
+/** Start of a short range that begins at a port the OS just reported free. */
+async function freeStart(): Promise<number> {
+  return Math.min(await ephemeralPort(), 65000);
+}
+
+describe('public API', () => {
+  let servers: Server[] = [];
+  let reservations: PortReservation[] = [];
+  const hold = async (port: number, host: string): Promise<Server> => {
+    const server = await listen(port, host);
+    servers.push(server);
+    return server;
+  };
 
   afterEach(async () => {
-    await Promise.all(servers.map(server => 
-      new Promise<void>((resolve) => {
-        if (server.listening) {
-          server.close(() => resolve());
-        } else {
-          resolve();
-        }
-      })
-    ));
+    await Promise.all(servers.map(close));
+    await Promise.all(reservations.map((reservation) => reservation.release()));
     servers = [];
+    reservations = [];
   });
 
-  describe('isPortAvailable', () => {
-    it('should return true for available port', async () => {
-      const available = await isPortAvailable(45678);
-      expect(available).toBe(true);
+  describe('isPortAvailable / getPortStatus', () => {
+    it('returns true for a free port and false for a taken one', async () => {
+      const server = await hold(0, '127.0.0.1');
+      expect(await isPortAvailable(portOf(server), '127.0.0.1')).toBe(false);
+      expect(await isPortAvailable(await ephemeralPort(), '127.0.0.1')).toBe(true);
     });
 
-    it('should return false for occupied port', async () => {
-      const server = createServer();
-      servers.push(server);
-      
-      await new Promise<void>((resolve) => {
-        server.listen(0, '127.0.0.1', () => resolve());
-      });
-      
-      const address = server.address();
-      if (!address || typeof address === 'string') {
-        throw new Error('Failed to get server address');
-      }
-      const port = address.port;
-      const available = await isPortAvailable(port, '127.0.0.1');
-      expect(available).toBe(false);
+    itIf(ipv6)('without a host, a port held only on ::1 is not available', async () => {
+      const port = portOf(await hold(0, '::1'));
+      expect(await isPortAvailable(port)).toBe(false);
+      // That is what a default listen() would run into:
+      expect(await tryListen(port, '::')).toBe('EADDRINUSE');
     });
 
-    it('should validate port number', async () => {
-      await expect(isPortAvailable(0)).rejects.toThrow(PortFinderError);
-      await expect(isPortAvailable(70000)).rejects.toThrow(PortFinderError);
+    itIf(privilegedPortsRestricted())('tells permission problems apart from ports in use', async () => {
+      expect(await getPortStatus(80)).toBe('permission-denied');
+      expect(await isPortAvailable(80)).toBe(false);
     });
 
-    it('should work with custom host', async () => {
-      const available = await isPortAvailable(45678, '127.0.0.1');
-      expect(typeof available).toBe('boolean');
+    it('validates the port', async () => {
+      expect((await rejection(isPortAvailable(0))).code).toBe('INVALID_PORT');
+      expect((await rejection(getPortStatus(70000))).code).toBe('INVALID_PORT');
+    });
+
+    it('rejects hosts that are not local with CHECK_FAILED', async () => {
+      expect((await rejection(isPortAvailable(45678, '192.0.2.1'))).code).toBe('CHECK_FAILED');
     });
   });
 
   describe('findPort', () => {
-    it('should find an available port with default options', async () => {
+    it('finds a port >= 3000 by default', async () => {
       const port = await findPort();
       expect(port).toBeGreaterThanOrEqual(3000);
       expect(port).toBeLessThanOrEqual(65535);
     });
 
-    it('should respect start and end options', async () => {
-      const port = await findPort({ start: 20000, end: 20100 });
-      expect(port).toBeGreaterThanOrEqual(20000);
-      expect(port).toBeLessThanOrEqual(20100);
+    it('returns a port that a default listen() can bind', async () => {
+      const port = await findPort({ start: await freeStart() });
+      expect(await tryListen(port, ipv6 ? '::' : '0.0.0.0')).toBe('ok');
     });
 
-    it('should exclude specified ports', async () => {
-      const exclude = [25000, 25001, 25002];
-      const port = await findPort({ start: 25000, end: 25005, exclude });
-      expect(exclude.includes(port)).toBe(false);
+    itIf(ipv6)('does not return a port held on ::1 (dual-stack)', async () => {
+      const port = portOf(await hold(0, '::1'));
+      const error = await rejection(findPort({ start: port, end: port }));
+      expect(error.code).toBe('NO_AVAILABLE_PORT');
     });
 
-    it('should apply validators', async () => {
-      const port = await findPort({ 
-        start: 1000, 
-        end: 2000, 
-        validators: ['privileged'] 
-      });
+    it('skips a port held on 127.0.0.1', async () => {
+      const port = portOf(await hold(0, '127.0.0.1'));
+      const found = await findPort({ start: port, end: Math.min(port + 20, 65535) });
+      expect(found).toBeGreaterThan(port);
+    });
+
+    it('respects start, end and exclude', async () => {
+      const start = await freeStart();
+      const port = await findPort({ start, end: start + 10, exclude: [start, start + 1], host: '127.0.0.1' });
+      expect(port).toBeGreaterThanOrEqual(start + 2);
+      expect(port).toBeLessThanOrEqual(start + 10);
+    });
+
+    it('applies validators', async () => {
+      const port = await findPort({ start: 1000, end: 2000, validators: ['privileged'], host: '127.0.0.1' });
       expect(port).toBeGreaterThanOrEqual(1024);
     });
 
-    it('should throw when no port is available', async () => {
-      await expect(findPort({ 
-        start: 30000, 
-        end: 30000, 
-        exclude: [30000] 
-      })).rejects.toThrow(PortFinderError);
+    it('throws NO_AVAILABLE_PORT with details when nothing is left', async () => {
+      const error = await rejection(findPort({ start: 30000, end: 30000, exclude: [30000] }));
+      expect(error.code).toBe('NO_AVAILABLE_PORT');
+      expect(error.details).toEqual({ start: 30000, end: 30000, exclude: [30000], validators: [] });
     });
 
-    it('should throw with correct error code', async () => {
-      try {
-        await findPort({ start: 30000, end: 30000, exclude: [30000] });
-      } catch (error) {
-        expect(error).toBeInstanceOf(PortFinderError);
-        expect((error as PortFinderError).code).toBe('NO_AVAILABLE_PORT');
-      }
+    it('rejects a host that is not local quickly instead of reporting NO_AVAILABLE_PORT', async () => {
+      const error = await rejection(findPort({ start: 20000, end: 65535, host: '192.0.2.1' }));
+      expect(error.code).toBe('CHECK_FAILED');
     });
 
-    it('should validate port range', async () => {
-      await expect(findPort({ start: 100, end: 50 })).rejects.toThrow(PortFinderError);
+    describe('option validation', () => {
+      const cases: Array<[string, unknown, string]> = [
+        ['start > end', { start: 100, end: 50 }, 'INVALID_RANGE'],
+        ['start 0', { start: 0 }, 'INVALID_PORT'],
+        ['end out of range', { end: 70000 }, 'INVALID_PORT'],
+        ['fractional start', { start: 3000.5 }, 'INVALID_PORT'],
+        ['string start', { start: '3000' }, 'INVALID_PORT'],
+        ['exclude not an array', { exclude: 3000 }, 'INVALID_OPTIONS'],
+        ['exclude with a string', { exclude: ['3000'] }, 'INVALID_OPTIONS'],
+        ['exclude with NaN', { exclude: [NaN] }, 'INVALID_OPTIONS'],
+        ['exclude out of range', { exclude: [70000] }, 'INVALID_OPTIONS'],
+        ['empty host', { host: '' }, 'INVALID_OPTIONS'],
+        ['numeric host', { host: 127 }, 'INVALID_OPTIONS'],
+        ['validators not an array', { validators: 'privileged' }, 'INVALID_OPTIONS'],
+        ['unknown validator', { validators: ['nope'] }, 'UNKNOWN_VALIDATOR'],
+        ['inherited property as validator', { validators: ['toString'] }, 'UNKNOWN_VALIDATOR'],
+        ['options not an object', 'fast', 'INVALID_OPTIONS']
+      ];
+
+      it.each(cases)('%s -> %s', async (_name, options, code) => {
+        const error = await rejection(findPort(options as PortFinderOptions));
+        expect(error.code).toBe(code);
+      });
+
+      it('accepts null options as defaults', async () => {
+        expect(await findPort(null as unknown as PortFinderOptions)).toBeGreaterThanOrEqual(3000);
+      });
+
+      it('rejects an unknown validator even when the range is empty after exclusions', async () => {
+        const error = await rejection(findPort({ start: 30000, end: 30000, exclude: [30000], validators: ['nope'] }));
+        expect(error.code).toBe('UNKNOWN_VALIDATOR');
+      });
     });
   });
 
   describe('findPorts', () => {
-    it('should find multiple ports', async () => {
-      const ports = await findPorts(3);
+    it('finds distinct ports', async () => {
+      const ports = await findPorts(3, { start: await freeStart() });
       expect(ports).toHaveLength(3);
       expect(new Set(ports).size).toBe(3);
     });
 
-    it('should validate count parameter', async () => {
-      await expect(findPorts(0)).rejects.toThrow(PortFinderError);
-      await expect(findPorts(-1)).rejects.toThrow(PortFinderError);
-      await expect(findPorts(1.5)).rejects.toThrow(PortFinderError);
+    it.each([0, -1, 1.5, NaN])('rejects count %p with INVALID_COUNT', async (count) => {
+      expect((await rejection(findPorts(count))).code).toBe('INVALID_COUNT');
     });
 
-    it('should find consecutive ports when requested', async () => {
-      const ports = await findPorts(3, { 
-        start: 35000, 
-        end: 35100, 
-        consecutive: true 
-      });
-      
+    it('finds consecutive ports', async () => {
+      const ports = await findPorts(3, { start: await freeStart(), consecutive: true, host: '127.0.0.1' });
       expect(ports).toHaveLength(3);
-      expect(ports[1]).toBe(ports[0]! + 1);
-      expect(ports[2]).toBe(ports[0]! + 2);
+      expect(ports[1]).toBe((ports[0] as number) + 1);
+      expect(ports[2]).toBe((ports[0] as number) + 2);
     });
 
-    it('should respect all options', async () => {
-      const exclude = [36000, 36002];
-      const ports = await findPorts(2, {
-        start: 36000,
-        end: 36010,
-        exclude,
-        host: '127.0.0.1',
-        validators: ['privileged']
-      });
-      
-      expect(ports).toHaveLength(2);
-      for (const port of ports) {
-        expect(port).toBeGreaterThanOrEqual(1024);
-        expect(exclude.includes(port)).toBe(false);
-      }
-    });
-
-    it('should throw when not enough ports available', async () => {
-      await expect(findPorts(5, { 
-        start: 37000, 
-        end: 37002 
-      })).rejects.toThrow(PortFinderError);
-    });
-
-    it('should throw with correct error details', async () => {
+    it('uses custom validators', async () => {
+      addValidator('even-only', (port) => port % 2 === 0);
       try {
-        await findPorts(5, { start: 37000, end: 37002 });
-      } catch (error) {
-        expect(error).toBeInstanceOf(PortFinderError);
-        expect((error as PortFinderError).code).toBe('INSUFFICIENT_PORTS');
-        expect((error as PortFinderError).details).toHaveProperty('requested', 5);
+        const ports = await findPorts(2, { start: await freeStart(), validators: ['even-only', 'privileged'] });
+        for (const port of ports) {
+          expect(port % 2).toBe(0);
+        }
+      } finally {
+        removeValidator('even-only');
       }
     });
 
-    it('should handle edge case with exactly the required number of ports found', async () => {
-      // Test when we find exactly the number of ports requested
-      const ports = await findPorts(1, { start: 38000, end: 38100 });
-      expect(ports).toHaveLength(1);
-      expect(ports[0]).toBeGreaterThanOrEqual(38000);
-      expect(ports[0]).toBeLessThanOrEqual(38100);
+    it('throws INSUFFICIENT_PORTS with details', async () => {
+      const error = await rejection(findPorts(5, { start: 37000, end: 37002 }));
+      expect(error.code).toBe('INSUFFICIENT_PORTS');
+      expect(error.details).toMatchObject({ requested: 5 });
     });
 
-    it('should handle empty exclude array', async () => {
-      const port = await findPort({ 
-        start: 39000, 
-        end: 39100, 
-        exclude: [] 
-      });
-      expect(port).toBeGreaterThanOrEqual(39000);
-      expect(port).toBeLessThanOrEqual(39100);
+    it('validates options', async () => {
+      expect((await rejection(findPorts(2, { exclude: ['x' as unknown as number] }))).code).toBe('INVALID_OPTIONS');
+    });
+  });
+
+  describe('reservePort', () => {
+    it('keeps the port bound until release()', async () => {
+      const reservation = await reservePort({ start: await freeStart(), host: '127.0.0.1' });
+      reservations.push(reservation);
+      expect(reservation.host).toBe('127.0.0.1');
+      expect(await tryListen(reservation.port, '127.0.0.1')).toBe('EADDRINUSE');
+      expect(await isPortAvailable(reservation.port, '127.0.0.1')).toBe(false);
+
+      await reservation.release();
+      expect(await tryListen(reservation.port, '127.0.0.1')).toBe('ok');
     });
 
-    it('should handle empty validators array', async () => {
-      const port = await findPort({ 
-        start: 40000, 
-        end: 40100, 
-        validators: [] 
+    it('blocks a default listen() while reserved for all hosts', async () => {
+      const reservation = await reservePort({ start: await freeStart() });
+      reservations.push(reservation);
+      expect(reservation.host).toBeUndefined();
+      expect(await tryListen(reservation.port, ipv6 ? '::' : '0.0.0.0')).toBe('EADDRINUSE');
+      expect(await tryListen(reservation.port, '127.0.0.1')).toBe('EADDRINUSE');
+      await reservation.release();
+      expect(await isPortAvailable(reservation.port)).toBe(true);
+    });
+
+    it('never hands the same port to concurrent callers', async () => {
+      const start = await freeStart();
+      const batch = await Promise.all(Array.from({ length: 20 }, () => reservePort({ start, end: Math.min(start + 200, 65535) })));
+      reservations.push(...batch);
+      const ports = batch.map((reservation) => reservation.port);
+      expect(new Set(ports).size).toBe(ports.length);
+    });
+
+    it('makes findPort skip reserved ports in this process', async () => {
+      const start = await freeStart();
+      const reservation = await reservePort({ start, host: '127.0.0.1' });
+      reservations.push(reservation);
+      const port = await findPort({ start: reservation.port, end: Math.min(reservation.port + 20, 65535), host: '127.0.0.1' });
+      expect(port).not.toBe(reservation.port);
+    });
+
+    it('skips taken ports and validator rejections', async () => {
+      const taken = portOf(await hold(0, '127.0.0.1'));
+      const reservation = await reservePort({
+        start: taken,
+        end: Math.min(taken + 30, 65535),
+        exclude: [taken + 1],
+        validators: ['privileged'],
+        host: '127.0.0.1'
       });
-      expect(port).toBeGreaterThanOrEqual(40000);
-      expect(port).toBeLessThanOrEqual(40100);
+      reservations.push(reservation);
+      expect(reservation.port).toBeGreaterThan(taken + 1);
+    });
+
+    it('release() is idempotent', async () => {
+      const reservation = await reservePort({ start: await freeStart(), host: '127.0.0.1' });
+      await Promise.all([reservation.release(), reservation.release()]);
+      await reservation.release();
+      expect(await isPortAvailable(reservation.port, '127.0.0.1')).toBe(true);
+    });
+
+    it('does not keep the process alive and closes its socket on release', async () => {
+      const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
+      const start = await freeStart();
+      await settle();
+      const before = openServerHandles();
+      const reservation = await reservePort({ start, host: '127.0.0.1' });
+      await settle();
+      // The holding server is unref'd, so it is not an active (process-keeping) resource.
+      expect(openServerHandles()).toBe(before);
+      expect(await tryListen(reservation.port, '127.0.0.1')).toBe('EADDRINUSE');
+      await reservation.release();
+      await settle();
+      expect(openServerHandles()).toBe(before);
+    });
+
+    it('throws NO_AVAILABLE_PORT when the range is exhausted', async () => {
+      const taken = portOf(await hold(0, '127.0.0.1'));
+      const error = await rejection(reservePort({ start: taken, end: taken, host: '127.0.0.1' }));
+      expect(error.code).toBe('NO_AVAILABLE_PORT');
+    });
+
+    it('rejects a host that is not local with CHECK_FAILED and frees its claim', async () => {
+      const start = await freeStart();
+      expect((await rejection(reservePort({ start, end: start, host: '192.0.2.1' }))).code).toBe('CHECK_FAILED');
+      const reservation = await reservePort({ start, end: start, host: '127.0.0.1' });
+      reservations.push(reservation);
+      expect(reservation.port).toBe(start);
+    });
+
+    it('works without options', async () => {
+      const reservation = await reservePort();
+      reservations.push(reservation);
+      expect(reservation.port).toBeGreaterThanOrEqual(3000);
+    });
+
+    it('validates options', async () => {
+      expect((await rejection(reservePort({ start: 10, end: 5 }))).code).toBe('INVALID_RANGE');
     });
   });
 });

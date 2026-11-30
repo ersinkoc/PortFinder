@@ -1,31 +1,43 @@
 {
   "name": "@oxog/port-finder",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Zero-dependency port finder for Node.js applications with plugin support",
-  "main": "dist/cjs/index.js",
-  "module": "dist/esm/index.js",
-  "types": "dist/types/index.d.ts",
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/types/index.d.ts",
-      "require": "./dist/cjs/index.js",
-      "import": "./dist/esm/index.js"
-    }
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    },
+    "./package.json": "./package.json"
   },
   "bin": {
-    "port-finder": "./dist/cjs/cli.js"
+    "port-finder": "./dist/cli.js"
   },
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
   "scripts": {
-    "build": "npm run clean && npm run build:cjs && npm run build:esm && npm run build:types",
-    "build:cjs": "tsc -p tsconfig.cjs.json",
-    "build:esm": "tsc -p tsconfig.esm.json",
-    "build:types": "tsc -p tsconfig.types.json",
-    "clean": "rimraf dist",
-    "test": "jest --coverage",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsup",
+    "test": "jest",
     "test:watch": "jest --watch",
-    "lint": "eslint src tests --ext .ts",
-    "typecheck": "tsc --noEmit",
-    "prepublishOnly": "npm run build && npm test",
+    "test:coverage": "jest --coverage",
+    "test:package": "node scripts/check-package.mjs",
+    "lint": "eslint src tests --ext .ts --max-warnings=0",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "check": "npm run lint && npm run typecheck && npm run test:coverage",
+    "prepublishOnly": "npm run check && npm run build && npm run test:package",
     "example": "node examples/basic.js"
   },
   "keywords": [
@@ -43,15 +55,9 @@
   "engines": {
     "node": ">=14.0.0"
   },
-  "files": [
-    "dist",
-    "README.md",
-    "LICENSE",
-    "CHANGELOG.md"
-  ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/ersinkoc/PortFinder.git"
+    "url": "git+https://github.com/ersinkoc/PortFinder.git"
   },
   "bugs": {
     "url": "https://github.com/ersinkoc/PortFinder/issues"
@@ -64,9 +70,8 @@
     "@typescript-eslint/parser": "^7.0.0",
     "eslint": "^8.57.0",
     "jest": "^29.5.0",
-    "rimraf": "^6.1.0",
     "ts-jest": "^29.1.0",
-    "ts-node": "^10.9.0",
+    "tsup": "^8.5.1",
     "typescript": "^5.0.0"
   }
 }

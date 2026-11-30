@@ -1,316 +1,365 @@
-import { validatePort, validatePortRange, checkPort, scanPorts, scanPortsParallel } from '../src/core';
+import { Server } from 'net';
+import {
+  validatePort,
+  validatePortRange,
+  checkPort,
+  getPortStatus,
+  scanPorts,
+  scanPortsParallel,
+  resolveTargets,
+  classifyBindError,
+  probeTargets,
+  reservedPorts,
+  holdPort,
+  reserve,
+  ProbeTarget,
+  DEFAULT_HOSTS
+} from '../src/core';
 import { PortFinderError } from '../src/types';
-import { createServer } from 'net';
+import {
+  listen,
+  close,
+  portOf,
+  ephemeralPort,
+  openServerHandles,
+  hasIPv6Loopback,
+  privilegedPortsRestricted,
+  itIf
+} from './helpers';
 
-describe('Core Functions', () => {
+const ipv6 = hasIPv6Loopback();
+
+async function rejection(promise: Promise<unknown>): Promise<PortFinderError> {
+  try {
+    await promise;
+  } catch (error) {
+    expect(error).toBeInstanceOf(PortFinderError);
+    return error as PortFinderError;
+  }
+  throw new Error('expected the promise to reject');
+}
+
+function thrown(fn: () => unknown): PortFinderError {
+  try {
+    fn();
+  } catch (error) {
+    expect(error).toBeInstanceOf(PortFinderError);
+    return error as PortFinderError;
+  }
+  throw new Error('expected the call to throw');
+}
+
+describe('core', () => {
+  let servers: Server[] = [];
+  const hold = async (port: number, host: string): Promise<Server> => {
+    const server = await listen(port, host);
+    servers.push(server);
+    return server;
+  };
+
+  afterEach(async () => {
+    await Promise.all(servers.map(close));
+    servers = [];
+  });
+
   describe('validatePort', () => {
-    it('should accept valid ports', () => {
-      expect(() => validatePort(1)).not.toThrow();
-      expect(() => validatePort(80)).not.toThrow();
-      expect(() => validatePort(3000)).not.toThrow();
-      expect(() => validatePort(65535)).not.toThrow();
-    });
-
-    it('should reject invalid ports', () => {
-      expect(() => validatePort(0)).toThrow(PortFinderError);
-      expect(() => validatePort(-1)).toThrow(PortFinderError);
-      expect(() => validatePort(65536)).toThrow(PortFinderError);
-      expect(() => validatePort(1.5)).toThrow(PortFinderError);
-      expect(() => validatePort(NaN)).toThrow(PortFinderError);
-    });
-
-    it('should throw error with correct code', () => {
-      try {
-        validatePort(0);
-      } catch (error) {
-        expect(error).toBeInstanceOf(PortFinderError);
-        expect((error as PortFinderError).code).toBe('INVALID_PORT');
+    it('accepts integers between 1 and 65535', () => {
+      for (const port of [1, 80, 3000, 65535]) {
+        expect(() => validatePort(port)).not.toThrow();
       }
+    });
+
+    it.each([0, -1, 65536, 1.5, NaN, Infinity])('rejects %p with INVALID_PORT', (port) => {
+      expect(thrown(() => validatePort(port)).code).toBe('INVALID_PORT');
     });
   });
 
   describe('validatePortRange', () => {
-    it('should accept valid ranges', () => {
+    it('accepts valid ranges', () => {
       expect(() => validatePortRange(1, 100)).not.toThrow();
       expect(() => validatePortRange(3000, 3000)).not.toThrow();
       expect(() => validatePortRange(1, 65535)).not.toThrow();
     });
 
-    it('should reject invalid ranges', () => {
-      expect(() => validatePortRange(100, 50)).toThrow(PortFinderError);
-      expect(() => validatePortRange(0, 100)).toThrow(PortFinderError);
-      expect(() => validatePortRange(100, 70000)).toThrow(PortFinderError);
+    it('rejects start > end with INVALID_RANGE', () => {
+      expect(thrown(() => validatePortRange(100, 50)).code).toBe('INVALID_RANGE');
     });
 
-    it('should throw error with correct code for invalid range', () => {
-      try {
-        validatePortRange(100, 50);
-      } catch (error) {
-        expect(error).toBeInstanceOf(PortFinderError);
-        expect((error as PortFinderError).code).toBe('INVALID_RANGE');
-      }
+    it('rejects out-of-range or fractional bounds with INVALID_PORT', () => {
+      expect(thrown(() => validatePortRange(0, 100)).code).toBe('INVALID_PORT');
+      expect(thrown(() => validatePortRange(100, 70000)).code).toBe('INVALID_PORT');
+      expect(thrown(() => validatePortRange(100.5, 200)).code).toBe('INVALID_PORT');
     });
   });
 
-  describe('checkPort', () => {
-    let server: any;
+  describe('classifyBindError', () => {
+    it('separates in-use, permission and unsupported-address errors', () => {
+      expect(classifyBindError('EADDRINUSE', false)).toBe('in-use');
+      expect(classifyBindError('EACCES', false)).toBe('permission-denied');
+      expect(classifyBindError('EPERM', false)).toBe('permission-denied');
+      expect(classifyBindError('EAFNOSUPPORT', true)).toBe('skip');
+      expect(classifyBindError('EADDRNOTAVAIL', true)).toBe('skip');
+      expect(classifyBindError('EADDRNOTAVAIL', false)).toBe('error');
+      expect(classifyBindError('EMFILE', true)).toBe('error');
+      expect(classifyBindError(undefined, true)).toBe('error');
+    });
+  });
 
-    afterEach((done) => {
-      if (server && server.listening) {
-        server.close(() => done());
-      } else {
-        done();
+  describe('resolveTargets', () => {
+    it('checks every wildcard and loopback address by default, IPv6 ones optional', async () => {
+      const targets = await resolveTargets();
+      expect(targets.map((target) => target.address)).toEqual([...DEFAULT_HOSTS]);
+      expect(targets.filter((target) => target.optional).map((target) => target.address)).toEqual(['::', '::1']);
+    });
+
+    it('uses IP literals as given', async () => {
+      expect(await resolveTargets('127.0.0.1')).toEqual([{ address: '127.0.0.1', optional: false }]);
+      expect(await resolveTargets('::1')).toEqual([{ address: '::1', optional: false }]);
+    });
+
+    it('resolves host names once', async () => {
+      const [target] = await resolveTargets('localhost');
+      expect(['127.0.0.1', '::1']).toContain(target?.address);
+    });
+
+    it('rejects empty or non-string hosts with INVALID_OPTIONS', async () => {
+      expect((await rejection(resolveTargets(''))).code).toBe('INVALID_OPTIONS');
+      expect((await rejection(resolveTargets(42 as unknown as string))).code).toBe('INVALID_OPTIONS');
+    });
+
+    it('rejects unresolvable host names with CHECK_FAILED', async () => {
+      const error = await rejection(resolveTargets('bad..host'));
+      expect(error.code).toBe('CHECK_FAILED');
+      expect(error.message).toContain('bad..host');
+    });
+  });
+
+  describe('probeTargets', () => {
+    it('skips optional addresses that do not exist on this machine', async () => {
+      const port = await ephemeralPort();
+      const status = await probeTargets(port, [
+        { address: '192.0.2.1', optional: true },
+        { address: '127.0.0.1', optional: false }
+      ]);
+      expect(status).toBe('available');
+    });
+
+    it('fails when no address could be checked at all', async () => {
+      const error = await rejection(probeTargets(await ephemeralPort(), [{ address: '192.0.2.1', optional: true }]));
+      expect(error.code).toBe('CHECK_FAILED');
+    });
+
+    it('fails with CHECK_FAILED for a required address that is not local', async () => {
+      const error = await rejection(probeTargets(await ephemeralPort(), [{ address: '192.0.2.1', optional: false }]));
+      expect(error.code).toBe('CHECK_FAILED');
+      expect(error.details).toMatchObject({ host: '192.0.2.1', cause: 'EADDRNOTAVAIL' });
+    });
+  });
+
+  describe('checkPort / getPortStatus', () => {
+    it('reports a free port as available', async () => {
+      const port = await ephemeralPort();
+      expect(await checkPort(port, '127.0.0.1')).toBe(true);
+      expect(await getPortStatus(port, '127.0.0.1')).toBe('available');
+    });
+
+    it('reports a port held on the same host as in use', async () => {
+      const port = portOf(await hold(0, '127.0.0.1'));
+      expect(await checkPort(port, '127.0.0.1')).toBe(false);
+      expect(await getPortStatus(port, '127.0.0.1')).toBe('in-use');
+    });
+
+    it('by default reports a port held on 127.0.0.1 only as in use', async () => {
+      const port = portOf(await hold(0, '127.0.0.1'));
+      expect(await getPortStatus(port)).toBe('in-use');
+    });
+
+    it('by default reports a port held on 0.0.0.0 as in use', async () => {
+      const port = portOf(await hold(0, '0.0.0.0'));
+      expect(await getPortStatus(port)).toBe('in-use');
+    });
+
+    itIf(ipv6)('by default reports a port held on ::1 only as in use (dual-stack)', async () => {
+      const port = portOf(await hold(0, '::1'));
+      expect(await getPortStatus(port)).toBe('in-use');
+      // An explicit IPv4 host only answers for that address.
+      expect(await getPortStatus(port, '127.0.0.1')).toBe('available');
+    });
+
+    itIf(ipv6)('by default reports a port held on :: as in use', async () => {
+      const port = portOf(await hold(0, '::'));
+      expect(await getPortStatus(port)).toBe('in-use');
+    });
+
+    itIf(privilegedPortsRestricted())('reports privileged ports as permission-denied, not in use', async () => {
+      expect(await getPortStatus(81, '127.0.0.1')).toBe('permission-denied');
+      expect(await checkPort(81, '127.0.0.1')).toBe(false);
+    });
+
+    it('treats ports reserved in this process as in use', async () => {
+      const port = await ephemeralPort();
+      reservedPorts.add(port);
+      try {
+        expect(await getPortStatus(port, '127.0.0.1')).toBe('in-use');
+      } finally {
+        reservedPorts.delete(port);
       }
     });
 
-    it('should return true for available port', async () => {
-      const result = await checkPort(0);
-      expect(result).toBe(true);
+    it('rejects invalid ports instead of probing them (port 0 is not "available")', async () => {
+      expect((await rejection(checkPort(0))).code).toBe('INVALID_PORT');
+      expect((await rejection(checkPort(70000))).code).toBe('INVALID_PORT');
     });
 
-    it('should return false for occupied port', async () => {
-      server = createServer();
-      await new Promise<void>((resolve) => {
-        server.listen(0, '127.0.0.1', () => resolve());
-      });
-      
-      const port = server.address().port;
-      const result = await checkPort(port, '127.0.0.1');
-      expect(result).toBe(false);
+    it('rejects a host that is not local instead of reporting the port as taken', async () => {
+      const error = await rejection(checkPort(await ephemeralPort(), '192.0.2.1'));
+      expect(error.code).toBe('CHECK_FAILED');
     });
 
-    it('should handle different hosts', async () => {
-      const result1 = await checkPort(0, '127.0.0.1');
-      const result2 = await checkPort(0, '0.0.0.0');
-      expect(result1).toBe(true);
-      expect(result2).toBe(true);
-    });
-
-    it('should handle server listen errors gracefully', async () => {
-      // Try to bind to an invalid IP address that will reliably fail
-      const result = await checkPort(12345, '256.256.256.256');
-      expect(result).toBe(false);
-    });
-
-    it('should handle synchronous server.listen exceptions', async () => {
-      // Mock createServer to throw when listen is called
-      const net = require('net');
-      const originalCreateServer = net.createServer;
-      
-      net.createServer = jest.fn(() => ({
-        listen: jest.fn(() => {
-          throw new Error('Synchronous listen error');
-        }),
-        once: jest.fn(),
-        removeAllListeners: jest.fn(),
-        close: jest.fn()
-      }));
-
-      const result = await checkPort(12345, '127.0.0.1');
-      expect(result).toBe(false);
-
-      // Restore original function
-      net.createServer = originalCreateServer;
-    });
-
-    it('should use default host when not specified', async () => {
-      const result = await checkPort(54321);
-      expect(result).toBe(true);
-    });
-
-    it('should handle server errors that are not EADDRINUSE or EACCES', async () => {
-      // Mock createServer to return a server that emits a different error
-      const net = require('net');
-      const originalCreateServer = net.createServer;
-      
-      net.createServer = jest.fn(() => {
-        const EventEmitter = require('events');
-        const mockServer = new EventEmitter();
-        mockServer.listen = jest.fn((_port: any, _host: any) => {
-          // Emit a different error code
-          const error = new Error('Connection refused');
-          (error as any).code = 'ECONNREFUSED';
-          mockServer.emit('error', error);
-        });
-        mockServer.removeAllListeners = jest.fn();
-        mockServer.close = jest.fn();
-        return mockServer;
-      });
-
-      const result = await checkPort(12345, '127.0.0.1');
-      expect(result).toBe(false);
-
-      // Restore original function
-      net.createServer = originalCreateServer;
+    it('closes every probe socket, even after many probes', async () => {
+      // libuv finishes closing handles at the end of a loop turn, so let earlier tests settle first.
+      const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
+      await settle();
+      const before = openServerHandles();
+      const base = await ephemeralPort();
+      const start = Math.min(base, 65535 - 400);
+      const found = await scanPortsParallel(start, start + 399, '127.0.0.1', new Set(), undefined, 400, 200);
+      expect(found.length).toBeGreaterThan(300);
+      await settle();
+      expect(openServerHandles()).toBe(before);
     });
   });
 
   describe('scanPorts', () => {
-    let servers: any[] = [];
-
-    afterEach(async () => {
-      await Promise.all(servers.map(server => 
-        new Promise<void>((resolve) => {
-          if (server.listening) {
-            server.close(() => resolve());
-          } else {
-            resolve();
-          }
-        })
-      ));
-      servers = [];
+    it('finds the lowest free port in the range', async () => {
+      const blocked = portOf(await hold(0, '127.0.0.1'));
+      const [port] = await scanPorts(blocked, Math.min(blocked + 50, 65535), '127.0.0.1');
+      expect(port).toBeGreaterThan(blocked);
     });
 
-    it('should find available ports', async () => {
-      const results = await scanPorts(30000, 30010, '127.0.0.1');
-      expect(results.length).toBeGreaterThan(0);
-      expect(results[0]).toBeGreaterThanOrEqual(30000);
-      expect(results[0]).toBeLessThanOrEqual(30010);
-    });
-
-    it('should respect exclude set', async () => {
-      const exclude = new Set([30000, 30001, 30002]);
-      const results = await scanPorts(30000, 30005, '127.0.0.1', exclude);
-      
+    it('respects exclude and validator', async () => {
+      const start = Math.min(await ephemeralPort(), 65000);
+      const results = await scanPorts(start, start + 30, '127.0.0.1', new Set([start, start + 1]), (port) => port % 2 === 0, 3);
+      expect(results).toHaveLength(3);
       for (const port of results) {
-        expect(exclude.has(port)).toBe(false);
-      }
-    });
-
-    it('should apply validator function', async () => {
-      const validator = (port: number) => port % 2 === 0;
-      const results = await scanPorts(30000, 30010, '127.0.0.1', new Set(), validator);
-      
-      for (const port of results) {
+        expect(port).toBeGreaterThan(start + 1);
         expect(port % 2).toBe(0);
       }
     });
 
-    it('should find consecutive ports when requested', async () => {
-      const results = await scanPorts(30000, 30020, '127.0.0.1', new Set(), undefined, 3, true);
-      
-      if (results.length === 3) {
-        expect(results[1]).toBe(results[0]! + 1);
-        expect(results[2]).toBe(results[0]! + 2);
-      }
+    it('returns an empty array when the validator rejects everything', async () => {
+      expect(await scanPorts(40000, 40005, '127.0.0.1', new Set(), () => false)).toEqual([]);
     });
 
-    it('should limit results to count', async () => {
-      const results = await scanPorts(30000, 30100, '127.0.0.1', new Set(), undefined, 5);
-      expect(results.length).toBeLessThanOrEqual(5);
+    it('finds consecutive ports and restarts the run after a taken port', async () => {
+      const blocked = portOf(await hold(0, '127.0.0.1'));
+      const start = Math.max(1024, blocked - 1);
+      const results = await scanPorts(start, Math.min(start + 60, 65535), '127.0.0.1', new Set(), undefined, 3, true);
+      expect(results).toHaveLength(3);
+      expect(results[1]).toBe((results[0] as number) + 1);
+      expect(results[2]).toBe((results[0] as number) + 2);
+      expect(results).not.toContain(blocked);
     });
 
-    it('should handle no available ports', async () => {
-      const validator = () => false;
-      const results = await scanPorts(30000, 30005, '127.0.0.1', new Set(), validator);
-      expect(results).toEqual([]);
+    it('restarts a consecutive run at excluded ports', async () => {
+      const start = Math.min(await ephemeralPort(), 65000);
+      const results = await scanPorts(start, start + 40, '127.0.0.1', new Set([start + 1]), undefined, 2, true);
+      expect(results[0]).toBeGreaterThan(start + 1);
     });
 
-    it('should reset consecutive count when port is unavailable', async () => {
-      // Create a server to block a port in the middle of a range
-      const server = createServer();
-      servers.push(server);
-      
-      await new Promise<void>((resolve) => {
-        server.listen(30200, '127.0.0.1', () => resolve());
-      });
-
-      // Try to find 3 consecutive ports including the blocked one
-      const results = await scanPorts(30199, 30205, '127.0.0.1', new Set(), undefined, 3, true);
-      
-      // Should find consecutive ports after the blocked one if available
-      if (results.length === 3) {
-        expect(results[0]).toBeGreaterThan(30200);
-        expect(results[1]).toBe(results[0]! + 1);
-        expect(results[2]).toBe(results[0]! + 2);
-      }
+    it('validates its arguments', async () => {
+      expect((await rejection(scanPorts(10, 5))).code).toBe('INVALID_RANGE');
+      expect((await rejection(scanPorts(1000, 1001, '127.0.0.1', new Set(), undefined, 0))).code).toBe('INVALID_COUNT');
     });
 
-    it('should use default parameters', async () => {
-      // Test with minimal parameters to cover default values
-      const results = await scanPorts(31000, 31010);
-      expect(results.length).toBe(1); // default count is 1
-      expect(results[0]).toBeGreaterThanOrEqual(31000);
-      expect(results[0]).toBeLessThanOrEqual(31010);
-    });
-
-    it('should use default exclude set when not provided', async () => {
-      const results = await scanPorts(32000, 32010, '127.0.0.1');
-      expect(results.length).toBeGreaterThanOrEqual(1);
-    });
-
-    it('should use default consecutive flag', async () => {
-      const results = await scanPorts(33000, 33010, '127.0.0.1', new Set(), undefined, 2);
-      expect(results.length).toBe(2);
-      // Without consecutive flag, ports don't need to be consecutive
-    });
-
-    it('should handle edge case where consecutive search starts at exact count boundary', async () => {
-      // Test the edge case where we find exactly the number of consecutive ports we need
-      const results = await scanPorts(34000, 34002, '127.0.0.1', new Set(), undefined, 3, true);
-      if (results.length === 3) {
-        expect(results[0]).toBe(34000);
-        expect(results[1]).toBe(34001);
-        expect(results[2]).toBe(34002);
-      }
-    });
-
-    it('should handle validator that rejects all ports', async () => {
-      const rejectAllValidator = () => false;
-      const results = await scanPorts(35000, 35005, '127.0.0.1', new Set(), rejectAllValidator, 1);
-      expect(results).toEqual([]);
+    it('uses every default host when no host is given', async () => {
+      const start = Math.min(await ephemeralPort(), 65000);
+      expect(await scanPorts(start, start + 20)).toHaveLength(1);
     });
   });
 
   describe('scanPortsParallel', () => {
-    it('should find available ports in parallel', async () => {
-      const results = await scanPortsParallel(40000, 40100, '127.0.0.1', new Set(), undefined, 10);
-      expect(results.length).toBe(10);
-      
-      for (const port of results) {
-        expect(port).toBeGreaterThanOrEqual(40000);
-        expect(port).toBeLessThanOrEqual(40100);
-      }
+    it('returns the lowest available ports in ascending order', async () => {
+      const start = Math.min(await ephemeralPort(), 65000);
+      const results = await scanPortsParallel(start, start + 100, '127.0.0.1', new Set(), undefined, 10, 7);
+      expect(results).toHaveLength(10);
+      expect([...results].sort((a, b) => a - b)).toEqual(results);
     });
 
-    it('should respect maxConcurrency', async () => {
-      const start = Date.now();
-      const results = await scanPortsParallel(50000, 50020, '127.0.0.1', new Set(), undefined, 5, 5);
-      const duration = Date.now() - start;
-      
-      expect(results.length).toBeLessThanOrEqual(5);
-      expect(duration).toBeLessThan(5000);
+    it('skips taken ports', async () => {
+      const blocked = portOf(await hold(0, '127.0.0.1'));
+      const results = await scanPortsParallel(blocked, Math.min(blocked + 20, 65535), '127.0.0.1');
+      expect(results).toHaveLength(1);
+      expect(results[0]).not.toBe(blocked);
     });
 
-    it('should apply exclude and validator', async () => {
-      const exclude = new Set([50000, 50002, 50004]);
-      const validator = (port: number) => port % 2 === 1;
-      
-      const results = await scanPortsParallel(50000, 50020, '127.0.0.1', exclude, validator, 5);
-      
+    it('applies exclude and validator', async () => {
+      const start = Math.min(await ephemeralPort(), 65000);
+      const exclude = new Set([start + 1, start + 3]);
+      const results = await scanPortsParallel(start, start + 30, '127.0.0.1', exclude, (port) => port % 2 === 1, 5);
       for (const port of results) {
         expect(exclude.has(port)).toBe(false);
         expect(port % 2).toBe(1);
       }
     });
 
-    it('should use default parameters', async () => {
-      // Test with minimal parameters to cover default values
-      const results = await scanPortsParallel(52000, 52010);
-      expect(results.length).toBe(1); // default count is 1
-      expect(results[0]).toBeGreaterThanOrEqual(52000);
-      expect(results[0]).toBeLessThanOrEqual(52010);
+    it('rejects maxConcurrency <= 0 instead of looping forever', async () => {
+      const error = await rejection(scanPortsParallel(41000, 41010, '127.0.0.1', new Set(), undefined, 1, 0));
+      expect(error.code).toBe('INVALID_OPTIONS');
+      expect((await rejection(scanPortsParallel(41000, 41010, '127.0.0.1', new Set(), undefined, 1, 1.5))).code).toBe('INVALID_OPTIONS');
     });
 
-    it('should use default exclude set when not provided', async () => {
-      // Use port 0 which should always be available for binding
-      const results = await scanPortsParallel(0, 0, '127.0.0.1');
-      expect(results.length).toBeGreaterThanOrEqual(1);
+    it('rejects port 0 and out-of-range bounds', async () => {
+      expect((await rejection(scanPortsParallel(0, 0, '127.0.0.1'))).code).toBe('INVALID_PORT');
+      expect((await rejection(scanPortsParallel(1, 70000))).code).toBe('INVALID_PORT');
     });
 
-    it('should use default maxConcurrency when not provided', async () => {
-      const results = await scanPortsParallel(54000, 54010, '127.0.0.1', new Set(), undefined, 3);
-      expect(results.length).toBe(3);
+    it('stops at the first host error instead of scanning the whole range', async () => {
+      const started = Date.now();
+      const error = await rejection(scanPortsParallel(20000, 65535, '192.0.2.1'));
+      expect(error.code).toBe('CHECK_FAILED');
+      expect(Date.now() - started).toBeLessThan(5000);
     });
+  });
+});
+
+describe('reservation internals', () => {
+  it('holdPort returns undefined when the port was taken in the meantime', async () => {
+    const server = await listen(0, '127.0.0.1');
+    try {
+      expect(await holdPort(portOf(server), [{ address: '127.0.0.1', optional: false }])).toBeUndefined();
+    } finally {
+      await close(server);
+    }
+  });
+
+  it('holdPort skips unsupported optional addresses', async () => {
+    const port = await ephemeralPort();
+    const held = await holdPort(port, [
+      { address: '192.0.2.1', optional: true },
+      { address: '127.0.0.1', optional: false }
+    ]);
+    expect(held).toBeDefined();
+    await close(held as Server);
+    expect(await holdPort(port, [{ address: '192.0.2.1', optional: true }])).toBeUndefined();
+  });
+
+  it('reserve moves on when another process wins the race between check and bind', async () => {
+    const start = Math.min(await ephemeralPort(), 65000);
+    const lost: number[] = [];
+    const holder = async (port: number, targets: readonly ProbeTarget[]): Promise<Server | undefined> => {
+      if (lost.length === 0) {
+        lost.push(port);
+        return undefined;
+      }
+      return holdPort(port, targets);
+    };
+    const held = await reserve(start, start + 20, '127.0.0.1', new Set(), undefined, holder);
+    expect(held).toBeDefined();
+    expect(held?.port).toBeGreaterThan(lost[0] as number);
+    expect(reservedPorts.has(lost[0] as number)).toBe(false);
+    expect(reservedPorts.has(held?.port as number)).toBe(true);
+    reservedPorts.delete(held?.port as number);
+    await close(held?.server as Server);
   });
 });

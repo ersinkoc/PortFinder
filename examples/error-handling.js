@@ -1,4 +1,4 @@
-const { findPort, findPorts, isPortAvailable, PortFinderError } = require('../dist/cjs');
+const { findPort, findPorts, isPortAvailable, PortFinderError } = require('../dist');
 
 async function errorHandlingExamples() {
   console.log('=== Error Handling Examples ===\n');
