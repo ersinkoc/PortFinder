@@ -1,3 +1,4 @@
+import { describe, it, expect, afterEach } from 'vitest';
 import { addValidator, removeValidator, getValidator, applyValidators, builtInValidators } from '../src/validators';
 import { PortFinderError } from '../src/types';
 

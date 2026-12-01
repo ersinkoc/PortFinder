@@ -1,4 +1,4 @@
-import { PortFinderOptions, PortFinderError, PortReservation, PortStatus } from './types';
+import { type PortFinderOptions, PortFinderError, type PortReservation, type PortStatus } from './types';
 import {
   getPortStatus as getStatus,
   validatePortRange,

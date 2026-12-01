@@ -1,5 +1,3 @@
-#!/usr/bin/env node
-
 import { findPort, findPorts, getPortStatus } from './index';
 import { PortFinderError } from './types';
 import { VERSION } from './version';
@@ -229,12 +227,4 @@ export async function main(args: string[], output: CLIOutput = consoleOutput): P
     reportError(error, options.json ?? args.some((arg) => arg === '-j' || arg === '--json'), output);
     return 1;
   }
-}
-
-/* istanbul ignore next -- only runs when executed as the bin */
-if (require.main === module) {
-  void main(process.argv.slice(2)).then((code) => {
-    // exitCode instead of process.exit() so piped output is never cut off.
-    process.exitCode = code;
-  });
 }

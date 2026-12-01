@@ -1,4 +1,4 @@
-const { findPort, findPorts, isPortAvailable, addValidator } = require('../dist');
+const { findPort, findPorts, isPortAvailable, addValidator } = require('../dist/index.cjs');
 
 async function basicExamples() {
   console.log('=== Basic Port Finder Examples ===\n');

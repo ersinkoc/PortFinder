@@ -1,5 +1,6 @@
-import { Server } from 'net';
-import { parseArgs, printHelp, helpText, main, CLIOutput } from '../src/cli';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { type Server } from 'net';
+import { parseArgs, printHelp, helpText, main, type CLIOutput } from '../src/cli';
 import { VERSION } from '../src/version';
 import { listen, close, portOf, ephemeralPort, privilegedPortsRestricted, itIf } from './helpers';
 
@@ -84,7 +85,7 @@ describe('CLI', () => {
     });
 
     it('printHelp writes the help text to stdout', () => {
-      const spy = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+      const spy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
       try {
         printHelp();
         expect(spy).toHaveBeenCalledWith(helpText());
@@ -98,7 +99,7 @@ describe('CLI', () => {
     });
 
     it('writes to the console by default', async () => {
-      const spy = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+      const spy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
       try {
         expect(await main(['--version'])).toBe(0);
         expect(spy).toHaveBeenCalledWith(VERSION);
@@ -205,7 +206,7 @@ describe('CLI', () => {
     });
 
     it('writes errors to stderr by default', async () => {
-      const spy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
       try {
         expect(await main(['--bogus'])).toBe(1);
         expect(spy).toHaveBeenCalledWith('Error: Unknown option: "--bogus". Run port-finder --help for usage.');
@@ -215,11 +216,11 @@ describe('CLI', () => {
     });
 
     it('reports non-Error throwables', async () => {
-      const spy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
       try {
         const output: CLIOutput = {
           out: () => {
-            // eslint-disable-next-line @typescript-eslint/no-throw-literal
+            // eslint-disable-next-line @typescript-eslint/only-throw-error -- the CLI must report non-Error throwables
             throw 'boom';
           },
           err: (line) => console.error(line)

@@ -1,28 +1,32 @@
 import { defineConfig } from 'tsup';
 
+const shared = {
+  // Keep the syntax level of the 1.x builds.
+  target: 'node14',
+  platform: 'node',
+  // Class names stay as written (e.g. PortFinderError.name).
+  keepNames: true,
+  // dist/ is emptied by the build script: the configs build in parallel.
+  clean: false,
+} as const;
+
 export default defineConfig([
   {
-    // Library: CommonJS (dist/index.js + index.d.ts) and ESM (dist/index.mjs + index.d.mts).
+    ...shared,
+    // Library: ESM (dist/index.js + index.d.ts) and CommonJS (dist/index.cjs + index.d.cts).
     entry: { index: 'src/index.ts' },
-    format: ['cjs', 'esm'],
+    format: ['esm', 'cjs'],
     dts: true,
-    target: 'node14',
-    platform: 'node',
     sourcemap: true,
-    clean: false,
     splitting: false,
     treeshake: true,
-    keepNames: true
   },
   {
-    // CLI: a single CommonJS file used by the `port-finder` bin.
-    entry: { cli: 'src/cli.ts' },
-    format: ['cjs'],
+    ...shared,
+    // CLI: a single ESM file at the 1.x bin path (dist/cli.js); the shebang is kept.
+    entry: { cli: 'src/bin.ts' },
+    format: ['esm'],
     dts: false,
-    target: 'node14',
-    platform: 'node',
     sourcemap: false,
-    clean: false,
-    keepNames: true
-  }
+  },
 ]);

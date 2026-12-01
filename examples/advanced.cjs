@@ -1,4 +1,4 @@
-const { findPort, findPorts, isPortAvailable, addValidator, removeValidator } = require('../dist');
+const { findPort, findPorts, isPortAvailable, addValidator, removeValidator } = require('../dist/index.cjs');
 const { createServer } = require('net');
 
 async function advancedExamples() {

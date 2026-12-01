@@ -1,6 +1,6 @@
-import { createServer, isIP, Server } from 'net';
+import { createServer, isIP, type Server } from 'net';
 import { promises as dns } from 'dns';
-import { PortFinderError, PortStatus } from './types';
+import { PortFinderError, type PortStatus } from './types';
 
 const MIN_PORT = 1;
 const MAX_PORT = 65535;

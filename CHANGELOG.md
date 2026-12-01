@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- The package is now `"type": "module"`. The ESM build moved from `dist/index.mjs` to
+  `dist/index.js` (types `dist/index.d.ts`) and the CommonJS build from `dist/index.js`
+  to `dist/index.cjs` (types `dist/index.d.cts`); `main`, `module` and `types` point to
+  the new files. `import` and `require` of `@oxog/port-finder` resolve through
+  `exports` as before and expose the same exports. Tools that ignore `exports` and
+  load `dist/index.js` directly now get the ESM build.
+- The `port-finder` executable keeps its path (`dist/cli.js`) and is now an ESM file.
+- Node.js 18 or newer is required (`engines` was `>=14.0.0`; Node 14 and 16 are
+  end-of-life and were not tested).
+
+### Internal
+- Tests run on vitest 4 instead of jest (every test kept, 100% coverage still
+  enforced); lint is ESLint 10 with typescript-eslint recommended-type-checked; tooling
+  follows the shared @oxog standard (managed CI, Trusted Publishing release workflow,
+  packed-archive checks with publint and Are The Types Wrong).
+- The examples are CommonJS and were renamed to `.cjs`; they load `dist/index.cjs`.
+- Tooling: adopted oxog-standard.
+
 ## [1.1.0] - 2026-11-30
 
 This release also contains the fixes previously listed as "Unreleased" (CLI

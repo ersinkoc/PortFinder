@@ -259,7 +259,7 @@ This package uses efficient parallel scanning for finding multiple ports:
 
 ## Platform Support
 
-- Node.js >= 14.0.0
+- Node.js >= 18
 - Windows, macOS, and Linux
 - IPv4 and IPv6 support
 

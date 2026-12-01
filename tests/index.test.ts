@@ -1,4 +1,5 @@
-import { Server } from 'net';
+import { describe, it, expect, afterEach } from 'vitest';
+import { type Server } from 'net';
 import {
   findPort,
   findPorts,
@@ -8,8 +9,8 @@ import {
   addValidator,
   removeValidator,
   PortFinderError,
-  PortFinderOptions,
-  PortReservation
+  type PortFinderOptions,
+  type PortReservation
 } from '../src/index';
 import {
   listen,

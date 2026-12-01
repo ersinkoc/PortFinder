@@ -1,4 +1,4 @@
-import { PortFinderError, PortValidator, ValidatorRegistry } from '../types';
+import { PortFinderError, type PortValidator, type ValidatorRegistry } from '../types';
 
 // A Map instead of a plain object: names such as "constructor", "toString" or
 // "__proto__" must not resolve to Object.prototype members or rewrite the registry.

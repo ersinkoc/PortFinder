@@ -1,6 +1,7 @@
+import { it } from 'vitest';
 import { readFileSync } from 'fs';
 import { networkInterfaces } from 'os';
-import { createServer, Server, AddressInfo } from 'net';
+import { createServer, type Server, type AddressInfo } from 'net';
 
 /** Binds a real server owned by the test. Port 0 asks the OS for an ephemeral port. */
 export function listen(port: number, host: string): Promise<Server> {
@@ -67,4 +68,4 @@ export function privilegedPortsRestricted(): boolean {
   }
 }
 
-export const itIf = (condition: boolean): jest.It => (condition ? it : it.skip);
+export const itIf = (condition: boolean): typeof it.skip => (condition ? it : it.skip);

@@ -1,4 +1,5 @@
-import { Server } from 'net';
+import { describe, it, expect, afterEach } from 'vitest';
+import { type Server } from 'net';
 import {
   validatePort,
   validatePortRange,
@@ -12,7 +13,7 @@ import {
   reservedPorts,
   holdPort,
   reserve,
-  ProbeTarget,
+  type ProbeTarget,
   DEFAULT_HOSTS
 } from '../src/core';
 import { PortFinderError } from '../src/types';
