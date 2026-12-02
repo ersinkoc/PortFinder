@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { type Server } from 'net';
+import { Server } from 'net';
 import {
   validatePort,
   validatePortRange,
@@ -14,7 +14,9 @@ import {
   holdPort,
   reserve,
   type ProbeTarget,
-  DEFAULT_HOSTS
+  DEFAULT_HOSTS,
+  DEFAULT_TIMEOUT,
+  validateTimeout
 } from '../src/core';
 import { PortFinderError } from '../src/types';
 import {
@@ -362,5 +364,111 @@ describe('reservation internals', () => {
     expect(reservedPorts.has(held?.port as number)).toBe(true);
     reservedPorts.delete(held?.port as number);
     await close(held?.server as Server);
+  });
+});
+
+describe('probe timeouts', () => {
+  const loopback: ProbeTarget[] = [{ address: '127.0.0.1', optional: false }];
+  const realListen = Server.prototype.listen;
+  const realClose = Server.prototype.close;
+
+  afterEach(() => {
+    Server.prototype.listen = realListen;
+    Server.prototype.close = realClose;
+  });
+
+  /** listen() that never binds; the server it was called on and its arguments are kept. */
+  function stallListen(): { calls: Array<{ server: Server; args: unknown[] }> } {
+    const calls: Array<{ server: Server; args: unknown[] }> = [];
+    Server.prototype.listen = function (this: Server, ...args: unknown[]): Server {
+      calls.push({ server: this, args });
+      return this;
+    };
+    return { calls };
+  }
+
+  /** Lets the stalled listen() bind now, then waits until the server has closed again. */
+  function completeLate(call: { server: Server; args: unknown[] }): Promise<void> {
+    Server.prototype.listen = realListen;
+    const closed = new Promise<void>((resolve) => call.server.once('close', () => resolve()));
+    realListen.apply(call.server, call.args as Parameters<typeof realListen>);
+    return closed;
+  }
+
+  it('defaults to 2000 ms and validates the value', () => {
+    expect(DEFAULT_TIMEOUT).toBe(2000);
+    for (const timeout of [0, -1, NaN, '5' as unknown as number]) {
+      expect(thrown(() => validateTimeout(timeout)).code).toBe('INVALID_OPTIONS');
+    }
+    expect(() => validateTimeout(Infinity)).not.toThrow();
+  });
+
+  it('rejects with TIMEOUT when listen() never completes, and closes a late bind', async () => {
+    const port = await ephemeralPort();
+    const { calls } = stallListen();
+    const error = await rejection(probeTargets(port, loopback, 50));
+    expect(error.code).toBe('TIMEOUT');
+    expect(error.details).toEqual({ port, host: '127.0.0.1', timeout: 50 });
+    await completeLate(calls[0]!);
+    expect(calls[0]!.server.listening).toBe(false);
+    expect(await checkPort(port, '127.0.0.1')).toBe(true);
+  });
+
+  it('rejects with TIMEOUT when close() never calls back', async () => {
+    const port = await ephemeralPort();
+    Server.prototype.close = function (this: Server): Server {
+      return realClose.call(this);
+    };
+    expect((await rejection(checkPort(port, '127.0.0.1', 50))).code).toBe('TIMEOUT');
+  });
+
+  it('bounds scans and reservations too', async () => {
+    const port = await ephemeralPort();
+    stallListen();
+    expect((await rejection(scanPorts(port, port, '127.0.0.1', new Set(), undefined, 1, false, 50))).code).toBe('TIMEOUT');
+    expect((await rejection(scanPortsParallel(port, port, '127.0.0.1', new Set(), undefined, 1, 10, 50))).code).toBe('TIMEOUT');
+    expect((await rejection(scanPorts(port, port, '127.0.0.1', new Set(), undefined, 1, false, 0))).code).toBe('INVALID_OPTIONS');
+    expect((await rejection(scanPortsParallel(port, port, '127.0.0.1', new Set(), undefined, 1, 10, -1))).code).toBe('INVALID_OPTIONS');
+  });
+
+  it('holdPort rejects with TIMEOUT, reserve frees its claim, and a late bind is closed', async () => {
+    const port = await ephemeralPort();
+    // The availability probe binds normally; only the holding listen() stalls.
+    let stalled: Array<{ server: Server; args: unknown[] }> = [];
+    const holder = (p: number, targets: readonly ProbeTarget[], timeout?: number): Promise<Server | undefined> => {
+      stalled = stallListen().calls;
+      return holdPort(p, targets, timeout);
+    };
+    const error = await rejection(reserve(port, port, '127.0.0.1', new Set(), undefined, holder, 50));
+    expect(error.code).toBe('TIMEOUT');
+    expect(reservedPorts.has(port)).toBe(false);
+    await completeLate(stalled[0]!);
+    expect(stalled[0]!.server.listening).toBe(false);
+    expect(await checkPort(port, '127.0.0.1')).toBe(true);
+  });
+
+  it('holdPort ignores a bind error that arrives after the timeout', async () => {
+    const port = await ephemeralPort();
+    const { calls } = stallListen();
+    expect((await rejection(holdPort(port, loopback, 30))).code).toBe('TIMEOUT');
+    Server.prototype.listen = realListen;
+    const occupant = await listen(port, '127.0.0.1');
+    try {
+      const failed = new Promise<string>((resolve) =>
+        calls[0]!.server.once('error', (error: NodeJS.ErrnoException) => resolve(String(error.code)))
+      );
+      realListen.apply(calls[0]!.server, calls[0]!.args as Parameters<typeof realListen>);
+      expect(await failed).toBe('EADDRINUSE');
+    } finally {
+      await close(occupant);
+    }
+  });
+
+  it('Infinity (or anything above the timer limit) disables the limit', async () => {
+    const port = await ephemeralPort();
+    expect(await checkPort(port, '127.0.0.1', Infinity)).toBe(true);
+    const held = await holdPort(port, loopback, 2 ** 40);
+    expect(held).toBeDefined();
+    await close(held as Server);
   });
 });

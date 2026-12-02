@@ -24,6 +24,20 @@ export interface PortFinderOptions {
   consecutive?: boolean;
   /** Names of registered validators every returned port must pass. */
   validators?: string[];
+  /**
+   * Limit in milliseconds for binding and closing the socket that checks one
+   * port on one address (default: 2000). A check that takes longer rejects
+   * with `TIMEOUT` instead of hanging. `Infinity` disables the limit.
+   */
+  timeout?: number;
+}
+
+/**
+ * Options for `isPortAvailable()` and `getPortStatus()`.
+ */
+export interface CheckOptions {
+  /** Limit in milliseconds for each bind attempt (default: 2000; `Infinity` disables it). */
+  timeout?: number;
 }
 
 /**
@@ -60,7 +74,8 @@ export type PortFinderErrorCode =
   | 'UNKNOWN_VALIDATOR'
   | 'NO_AVAILABLE_PORT'
   | 'INSUFFICIENT_PORTS'
-  | 'CHECK_FAILED';
+  | 'CHECK_FAILED'
+  | 'TIMEOUT';
 
 /**
  * Custom error class for port finder operations

@@ -1,11 +1,14 @@
-import { type PortFinderOptions, PortFinderError, type PortReservation, type PortStatus } from './types';
+import { type CheckOptions, type PortFinderOptions, PortFinderError, type PortReservation, type PortStatus } from './types';
 import {
   getPortStatus as getStatus,
   validatePortRange,
   scanPorts,
   scanPortsParallel,
   reserve,
-  reservedPorts
+  reservedPorts,
+  holdPort,
+  validateTimeout,
+  DEFAULT_TIMEOUT
 } from './core';
 import { resolveValidators } from './validators';
 
@@ -21,6 +24,7 @@ interface NormalizedOptions {
   validatorNames: string[];
   validator: ((port: number) => boolean) | undefined;
   consecutive: boolean;
+  timeout: number;
 }
 
 function invalidOption(message: string, details: unknown): PortFinderError {
@@ -45,10 +49,12 @@ function normalizeOptions(options: PortFinderOptions | undefined): NormalizedOpt
     exclude = [],
     host,
     validators = [],
-    consecutive = false
+    consecutive = false,
+    timeout = DEFAULT_TIMEOUT
   } = options;
 
   validatePortRange(start, end);
+  validateTimeout(timeout);
 
   if (!Array.isArray(exclude)) {
     throw invalidOption('exclude must be an array of port numbers', { exclude });
@@ -79,19 +85,31 @@ function normalizeOptions(options: PortFinderOptions | undefined): NormalizedOpt
     host,
     validatorNames: validators,
     validator,
-    consecutive: Boolean(consecutive)
+    consecutive: Boolean(consecutive),
+    timeout
   };
+}
+
+function checkTimeout(options: CheckOptions | undefined): number {
+  if (options === undefined || options === null) {
+    return DEFAULT_TIMEOUT;
+  }
+  if (typeof options !== 'object') {
+    throw invalidOption('Options must be an object', { options });
+  }
+  return options.timeout ?? DEFAULT_TIMEOUT;
 }
 
 /**
  * Checks if a specific port is available
  * @param port - The port number to check
  * @param host - The host to check (default: every local wildcard and loopback address)
+ * @param options - `timeout`: limit in ms for each bind attempt (default: 2000)
  * @returns Promise resolving to true if the port can be bound, false if it is in use or not permitted
- * @throws {PortFinderError} `INVALID_PORT`, or `CHECK_FAILED` if the host cannot be bound at all
+ * @throws {PortFinderError} `INVALID_PORT`, `INVALID_OPTIONS`, `CHECK_FAILED` if the host cannot be bound at all, or `TIMEOUT`
  */
-export async function isPortAvailable(port: number, host?: string): Promise<boolean> {
-  return (await getStatus(port, host)) === 'available';
+export async function isPortAvailable(port: number, host?: string, options?: CheckOptions): Promise<boolean> {
+  return (await getStatus(port, host, checkTimeout(options))) === 'available';
 }
 
 /**
@@ -99,10 +117,11 @@ export async function isPortAvailable(port: number, host?: string): Promise<bool
  * (privileged port without the rights to bind it).
  * @param port - The port number to check
  * @param host - The host to check (default: every local wildcard and loopback address)
- * @throws {PortFinderError} `INVALID_PORT`, or `CHECK_FAILED` if the host cannot be bound at all
+ * @param options - `timeout`: limit in ms for each bind attempt (default: 2000)
+ * @throws {PortFinderError} `INVALID_PORT`, `INVALID_OPTIONS`, `CHECK_FAILED` if the host cannot be bound at all, or `TIMEOUT`
  */
-export async function getPortStatus(port: number, host?: string): Promise<PortStatus> {
-  return getStatus(port, host);
+export async function getPortStatus(port: number, host?: string, options?: CheckOptions): Promise<PortStatus> {
+  return getStatus(port, host, checkTimeout(options));
 }
 
 /**
@@ -112,9 +131,9 @@ export async function getPortStatus(port: number, host?: string): Promise<PortSt
  * @throws {PortFinderError} If no available port is found
  */
 export async function findPort(options: PortFinderOptions = {}): Promise<number> {
-  const { start, end, exclude, excludeSet, host, validatorNames, validator } = normalizeOptions(options);
+  const { start, end, exclude, excludeSet, host, validatorNames, validator, timeout } = normalizeOptions(options);
 
-  const results = await scanPortsParallel(start, end, host, excludeSet, validator, 1);
+  const results = await scanPortsParallel(start, end, host, excludeSet, validator, 1, undefined, timeout);
 
   if (results.length === 0) {
     throw new PortFinderError(
@@ -143,11 +162,11 @@ export async function findPorts(count: number, options: PortFinderOptions = {}):
     );
   }
 
-  const { start, end, excludeSet, host, validator, consecutive } = normalizeOptions(options);
+  const { start, end, excludeSet, host, validator, consecutive, timeout } = normalizeOptions(options);
 
   const results = consecutive
-    ? await scanPorts(start, end, host, excludeSet, validator, count, true)
-    : await scanPortsParallel(start, end, host, excludeSet, validator, count);
+    ? await scanPorts(start, end, host, excludeSet, validator, count, true, timeout)
+    : await scanPortsParallel(start, end, host, excludeSet, validator, count, undefined, timeout);
 
   if (results.length < count) {
     throw new PortFinderError(
@@ -176,9 +195,9 @@ export async function findPorts(count: number, options: PortFinderOptions = {}):
  * @throws {PortFinderError} `NO_AVAILABLE_PORT` if every port in the range is taken
  */
 export async function reservePort(options: PortFinderOptions = {}): Promise<PortReservation> {
-  const { start, end, exclude, excludeSet, host, validatorNames, validator } = normalizeOptions(options);
+  const { start, end, exclude, excludeSet, host, validatorNames, validator, timeout } = normalizeOptions(options);
 
-  const held = await reserve(start, end, host, excludeSet, validator);
+  const held = await reserve(start, end, host, excludeSet, validator, holdPort, timeout);
   if (!held) {
     throw new PortFinderError(
       `No available port found between ${start} and ${end}`,

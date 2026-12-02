@@ -84,6 +84,19 @@ like `server.listen(port, host)` does). A host that cannot be bound at all, such
 as an address that does not belong to this machine, rejects with
 `CHECK_FAILED` instead of reporting every port as taken.
 
+#### Timeouts
+
+Each port check binds and closes a socket. If that does not finish within
+`timeout` milliseconds (default `2000`) the call rejects with a `PortFinderError`
+whose code is `TIMEOUT` instead of hanging. Pass `timeout` in the options of
+`findPort()`, `findPorts()` and `reservePort()`, or as the third argument of
+`isPortAvailable()` / `getPortStatus()`; `Infinity` disables the limit.
+
+```javascript
+const port = await findPort({ start: 8000, timeout: 500 });
+const free = await isPortAvailable(8080, '127.0.0.1', { timeout: 500 });
+```
+
 #### Avoiding races: reserving a port
 
 `findPort()` reports that a port was free when it was checked. Another process,
@@ -179,11 +192,11 @@ Finds a single available port.
 
 Finds multiple available ports.
 
-#### `isPortAvailable(port: number, host?: string): Promise<boolean>`
+#### `isPortAvailable(port: number, host?: string, options?: { timeout?: number }): Promise<boolean>`
 
 Checks if a specific port is available.
 
-#### `getPortStatus(port: number, host?: string): Promise<'available' | 'in-use' | 'permission-denied'>`
+#### `getPortStatus(port: number, host?: string, options?: { timeout?: number }): Promise<'available' | 'in-use' | 'permission-denied'>`
 
 Like `isPortAvailable`, but tells a port in use (`EADDRINUSE`) apart from one
 this process may not bind (`EACCES`/`EPERM`, usually a privileged port).
@@ -210,6 +223,7 @@ interface PortFinderOptions {
   host?: string;        // Host to check (default: all wildcard + loopback addresses)
   consecutive?: boolean; // For findPorts, whether ports must be consecutive
   validators?: string[]; // Named validators to apply
+  timeout?: number;      // Limit in ms for each port check (default: 2000)
 }
 
 interface PortReservation {
@@ -237,6 +251,7 @@ All errors thrown by this package are instances of `PortFinderError` with specif
 - `NO_AVAILABLE_PORT` - No available port found
 - `INSUFFICIENT_PORTS` - Not enough available ports found
 - `CHECK_FAILED` - The host cannot be used at all (not a local address, cannot be resolved, ...)
+- `TIMEOUT` - Binding or closing the socket for one port check took longer than `timeout`
 
 ```javascript
 try {

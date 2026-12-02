@@ -104,6 +104,32 @@ describe('public API', () => {
       await clientClosed;
     });
 
+    it('takes a per-probe timeout option', async () => {
+      const port = await ephemeralPort();
+      expect(await isPortAvailable(port, '127.0.0.1', { timeout: 1000 })).toBe(true);
+      expect(await getPortStatus(port, '127.0.0.1', null as unknown as undefined)).toBe('available');
+      expect(await getPortStatus(port, '127.0.0.1', {})).toBe('available');
+      expect((await rejection(isPortAvailable(port, '127.0.0.1', { timeout: 0 }))).code).toBe('INVALID_OPTIONS');
+      expect((await rejection(getPortStatus(port, '127.0.0.1', 5 as never))).code).toBe('INVALID_OPTIONS');
+    });
+
+    it('rejects with TIMEOUT instead of hanging when a probe never completes', async () => {
+      const port = await ephemeralPort();
+      const realListen = Server.prototype.listen;
+      Server.prototype.listen = function (this: Server): Server {
+        return this;
+      };
+      try {
+        expect((await rejection(isPortAvailable(port, '127.0.0.1', { timeout: 50 }))).code).toBe('TIMEOUT');
+        expect((await rejection(findPort({ start: port, end: port, host: '127.0.0.1', timeout: 50 }))).code).toBe('TIMEOUT');
+        expect((await rejection(findPorts(2, { start: port, end: port + 1, host: '127.0.0.1', timeout: 50 }))).code).toBe('TIMEOUT');
+        expect((await rejection(findPorts(2, { start: port, end: port + 1, host: '127.0.0.1', consecutive: true, timeout: 50 }))).code).toBe('TIMEOUT');
+        expect((await rejection(reservePort({ start: port, end: port, host: '127.0.0.1', timeout: 50 }))).code).toBe('TIMEOUT');
+      } finally {
+        Server.prototype.listen = realListen;
+      }
+    });
+
     it('validates the port', async () => {
       expect((await rejection(isPortAvailable(0))).code).toBe('INVALID_PORT');
       expect((await rejection(getPortStatus(70000))).code).toBe('INVALID_PORT');
@@ -183,6 +209,12 @@ describe('public API', () => {
       it.each(cases)('%s -> %s', async (_name, options, code) => {
         const error = await rejection(findPort(options as PortFinderOptions));
         expect(error.code).toBe(code);
+      });
+
+      it('rejects an invalid timeout', async () => {
+        for (const timeout of [0, -5, NaN]) {
+          expect((await rejection(findPort({ timeout }))).code).toBe('INVALID_OPTIONS');
+        }
       });
 
       it('accepts null options as defaults', async () => {

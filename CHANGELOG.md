@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `timeout` option (milliseconds, default `2000`, `Infinity` disables it) for `findPort()`,
+  `findPorts()` and `reservePort()`, and an optional `{ timeout }` third argument for
+  `isPortAvailable()` and `getPortStatus()`. `checkPort()`, `scanPorts()` and
+  `scanPortsParallel()` take it as an extra last argument. New error code `TIMEOUT`.
+
+### Fixed
+- A port check whose socket never finished binding or closing made `findPort()`,
+  `findPorts()`, `reservePort()`, `isPortAvailable()` and `getPortStatus()` hang
+  forever. Each check is now limited by `timeout` and rejects with `TIMEOUT`; a socket
+  that binds after the timeout is closed again.
+
 ## [1.2.1] - 2026-12-02
 
 ### Fixed

@@ -6,6 +6,12 @@ const MIN_PORT = 1;
 const MAX_PORT = 65535;
 const DEFAULT_CONCURRENCY = 100;
 
+/** Default limit, in ms, for binding and closing one probe socket. */
+export const DEFAULT_TIMEOUT = 2000;
+
+/** Longest delay `setTimeout` supports; longer timeouts (and `Infinity`) mean "no limit". */
+const MAX_TIMER_DELAY = 2_147_483_647;
+
 /**
  * Addresses checked when no host is given. A port that is free on `0.0.0.0`
  * can still be held on `::1` (e.g. a dev server bound to `localhost`), and on
@@ -61,6 +67,42 @@ export function validatePortRange(start: number, end: number): void {
       { start, end }
     );
   }
+}
+
+/**
+ * Validates a probe timeout: a positive number of milliseconds (`Infinity` disables it).
+ * @throws {PortFinderError} `INVALID_OPTIONS`
+ */
+export function validateTimeout(timeout: number): void {
+  if (typeof timeout !== 'number' || Number.isNaN(timeout) || timeout <= 0) {
+    throw new PortFinderError(
+      'timeout must be a positive number of milliseconds (Infinity disables it)',
+      'INVALID_OPTIONS',
+      { timeout }
+    );
+  }
+}
+
+/**
+ * Starts the timer that bounds one bind attempt; returns `undefined` for "no limit".
+ * The caller owns the timer and clears it once the attempt settles.
+ */
+function startProbeTimer(
+  port: number,
+  target: ProbeTarget,
+  timeout: number,
+  onTimeout: (error: PortFinderError) => void
+): NodeJS.Timeout | undefined {
+  if (timeout > MAX_TIMER_DELAY) {
+    return undefined;
+  }
+  return setTimeout(() => {
+    onTimeout(new PortFinderError(
+      `Checking port ${port} on ${target.address} timed out after ${timeout}ms`,
+      'TIMEOUT',
+      { port, host: target.address, timeout }
+    ));
+  }, timeout);
 }
 
 function validatePositiveInteger(value: number, name: string, code: string): void {
@@ -127,28 +169,42 @@ function createPortServer(): Server {
 }
 
 /**
- * Binds `port` on `target`. Resolves once the probe socket is fully closed.
+ * Binds `port` on `target`. Resolves once the probe socket is fully closed, or
+ * rejects with `TIMEOUT` if binding and closing take longer than `timeout` ms.
  */
-function probe(port: number, target: ProbeTarget): Promise<PortStatus | 'skip'> {
+function probe(port: number, target: ProbeTarget, timeout: number): Promise<PortStatus | 'skip'> {
   return new Promise((resolve, reject) => {
     const server = createPortServer();
+    let settled = false;
+    const settle = (finish: () => void): void => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        finish();
+      }
+    };
+    const timer = startProbeTimer(port, target, timeout, (error) => {
+      settle(() => reject(error));
+      // Release whatever is bound; a listen() that completes later is closed below.
+      server.close();
+    });
 
     server.once('error', (error: NodeJS.ErrnoException) => {
       // A failed listen() leaves no bound handle behind.
       const result = classifyBindError(error.code, target.optional);
       if (result !== 'error') {
-        resolve(result);
+        settle(() => resolve(result));
         return;
       }
-      reject(new PortFinderError(
+      settle(() => reject(new PortFinderError(
         `Cannot check port ${port} on ${target.address}: ${error.message}`,
         'CHECK_FAILED',
         { port, host: target.address, cause: error.code }
-      ));
+      )));
     });
 
     server.once('listening', () => {
-      server.close(() => resolve('available'));
+      server.close(() => settle(() => resolve('available')));
     });
 
     // `exclusive` makes cluster workers bind for real instead of sharing a
@@ -160,10 +216,14 @@ function probe(port: number, target: ProbeTarget): Promise<PortStatus | 'skip'> 
 /**
  * Checks `port` on every target, stopping at the first one that is not available.
  */
-export async function probeTargets(port: number, targets: readonly ProbeTarget[]): Promise<PortStatus> {
+export async function probeTargets(
+  port: number,
+  targets: readonly ProbeTarget[],
+  timeout: number = DEFAULT_TIMEOUT
+): Promise<PortStatus> {
   let checked = 0;
   for (const target of targets) {
-    const result = await probe(port, target);
+    const result = await probe(port, target, timeout);
     if (result === 'skip') {
       continue;
     }
@@ -186,25 +246,28 @@ export async function probeTargets(port: number, targets: readonly ProbeTarget[]
  * Reports whether a port can be bound, is in use, or needs elevated privileges.
  * @param port - The port to check
  * @param host - The host to check (default: every local wildcard and loopback address)
- * @throws {PortFinderError} `INVALID_PORT`, or `CHECK_FAILED` when the host cannot be used at all
+ * @param timeout - Limit in ms for each bind attempt (default: 2000; `Infinity` disables it)
+ * @throws {PortFinderError} `INVALID_PORT`, `INVALID_OPTIONS`, `CHECK_FAILED` when the host cannot be used at all, or `TIMEOUT`
  */
-export async function getPortStatus(port: number, host?: string): Promise<PortStatus> {
+export async function getPortStatus(port: number, host?: string, timeout: number = DEFAULT_TIMEOUT): Promise<PortStatus> {
   validatePort(port);
+  validateTimeout(timeout);
   if (reservedPorts.has(port)) {
     return 'in-use';
   }
-  return probeTargets(port, await resolveTargets(host));
+  return probeTargets(port, await resolveTargets(host), timeout);
 }
 
 /**
  * Checks if a port is available by attempting to bind it
  * @param port - The port to check
  * @param host - The host to check (default: every local wildcard and loopback address)
+ * @param timeout - Limit in ms for each bind attempt (default: 2000; `Infinity` disables it)
  * @returns Promise resolving to true if available, false if in use or not permitted
- * @throws {PortFinderError} `INVALID_PORT`, or `CHECK_FAILED` when the host cannot be used at all
+ * @throws {PortFinderError} `INVALID_PORT`, `INVALID_OPTIONS`, `CHECK_FAILED` when the host cannot be used at all, or `TIMEOUT`
  */
-export async function checkPort(port: number, host?: string): Promise<boolean> {
-  return (await getPortStatus(port, host)) === 'available';
+export async function checkPort(port: number, host?: string, timeout: number = DEFAULT_TIMEOUT): Promise<boolean> {
+  return (await getPortStatus(port, host, timeout)) === 'available';
 }
 
 function candidatePorts(
@@ -231,6 +294,7 @@ function candidatePorts(
  * @param validator - Optional validator function
  * @param count - Number of ports to find
  * @param consecutive - Whether to find consecutive ports
+ * @param timeout - Limit in ms for each bind attempt (default: 2000; `Infinity` disables it)
  * @returns Promise resolving to array of available ports
  */
 export async function scanPorts(
@@ -240,10 +304,12 @@ export async function scanPorts(
   exclude: Set<number> = new Set(),
   validator?: (port: number) => boolean,
   count: number = 1,
-  consecutive: boolean = false
+  consecutive: boolean = false,
+  timeout: number = DEFAULT_TIMEOUT
 ): Promise<number[]> {
   validatePortRange(start, end);
   validatePositiveInteger(count, 'count', 'INVALID_COUNT');
+  validateTimeout(timeout);
   const targets = await resolveTargets(host);
   const found: number[] = [];
   let runStart = -1;
@@ -255,7 +321,7 @@ export async function scanPorts(
       continue;
     }
 
-    if ((await probeTargets(port, targets)) !== 'available') {
+    if ((await probeTargets(port, targets, timeout)) !== 'available') {
       runLength = 0;
       continue;
     }
@@ -288,6 +354,7 @@ export async function scanPorts(
  * @param validator - Optional validator function
  * @param count - Number of ports to find
  * @param maxConcurrency - Maximum concurrent port checks
+ * @param timeout - Limit in ms for each bind attempt (default: 2000; `Infinity` disables it)
  * @returns Promise resolving to the lowest available ports, in ascending order
  */
 export async function scanPortsParallel(
@@ -297,18 +364,20 @@ export async function scanPortsParallel(
   exclude: Set<number> = new Set(),
   validator?: (port: number) => boolean,
   count: number = 1,
-  maxConcurrency: number = DEFAULT_CONCURRENCY
+  maxConcurrency: number = DEFAULT_CONCURRENCY,
+  timeout: number = DEFAULT_TIMEOUT
 ): Promise<number[]> {
   validatePortRange(start, end);
   validatePositiveInteger(count, 'count', 'INVALID_COUNT');
   validatePositiveInteger(maxConcurrency, 'maxConcurrency', 'INVALID_OPTIONS');
+  validateTimeout(timeout);
   const targets = await resolveTargets(host);
   const ports = candidatePorts(start, end, exclude, validator);
   const found: number[] = [];
 
   for (let i = 0; i < ports.length && found.length < count; i += maxConcurrency) {
     const batch = ports.slice(i, i + maxConcurrency);
-    const statuses = await Promise.all(batch.map((port) => probeTargets(port, targets)));
+    const statuses = await Promise.all(batch.map((port) => probeTargets(port, targets, timeout)));
     batch.forEach((port, index) => {
       if (statuses[index] === 'available' && found.length < count) {
         found.push(port);
@@ -321,15 +390,39 @@ export async function scanPortsParallel(
 
 /**
  * Binds and keeps `port`, or returns `undefined` if someone took it first.
+ * @throws {PortFinderError} `TIMEOUT` if binding takes longer than `timeout` ms
  */
-export async function holdPort(port: number, targets: readonly ProbeTarget[]): Promise<Server | undefined> {
+export async function holdPort(
+  port: number,
+  targets: readonly ProbeTarget[],
+  timeout: number = DEFAULT_TIMEOUT
+): Promise<Server | undefined> {
   for (const target of targets) {
     const server = createPortServer();
-    const result = await new Promise<'ok' | PortStatus | 'skip' | 'error'>((resolve) => {
-      server.once('error', (error: NodeJS.ErrnoException) => {
-        resolve(classifyBindError(error.code, target.optional));
+    const result = await new Promise<'ok' | PortStatus | 'skip' | 'error'>((resolve, reject) => {
+      let settled = false;
+      const settle = (finish: () => void): void => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          finish();
+        }
+      };
+      const timer = startProbeTimer(port, target, timeout, (error) => {
+        settle(() => reject(error));
+        server.close();
       });
-      server.once('listening', () => resolve('ok'));
+      server.once('error', (error: NodeJS.ErrnoException) => {
+        settle(() => resolve(classifyBindError(error.code, target.optional)));
+      });
+      server.once('listening', () => {
+        if (settled) {
+          // listen() completed after the timeout: nobody holds this server.
+          server.close();
+          return;
+        }
+        settle(() => resolve('ok'));
+      });
       server.listen({ port, host: target.address, exclusive: true });
     });
     if (result === 'ok') {
@@ -354,7 +447,8 @@ export async function reserve(
   host: string | undefined,
   exclude: Set<number>,
   validator?: (port: number) => boolean,
-  holder: typeof holdPort = holdPort
+  holder: typeof holdPort = holdPort,
+  timeout: number = DEFAULT_TIMEOUT
 ): Promise<{ port: number; server: Server } | undefined> {
   const targets = await resolveTargets(host);
   for (let port = start; port <= end; port++) {
@@ -364,9 +458,9 @@ export async function reserve(
     reservedPorts.add(port);
     let server: Server | undefined;
     try {
-      if ((await probeTargets(port, targets)) === 'available') {
+      if ((await probeTargets(port, targets, timeout)) === 'available') {
         // The first target is the widest address (`::` by default), which covers the others.
-        server = await holder(port, targets);
+        server = await holder(port, targets, timeout);
       }
     } catch (error) {
       reservedPorts.delete(port);
