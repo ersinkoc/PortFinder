@@ -1,5 +1,11 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { addValidator, removeValidator, getValidator, applyValidators, builtInValidators } from '../src/validators';
+import {
+  addValidator,
+  removeValidator,
+  getValidator,
+  applyValidators,
+  builtInValidators,
+} from '../src/validators';
 import { PortFinderError } from '../src/types';
 
 function thrown(fn: () => unknown): PortFinderError {
@@ -14,7 +20,14 @@ function thrown(fn: () => unknown): PortFinderError {
 
 describe('validators', () => {
   afterEach(() => {
-    for (const name of ['test-validator', 'always-false', 'always-true', 'test-overwrite', '__proto__', 'constructor']) {
+    for (const name of [
+      'test-validator',
+      'always-false',
+      'always-true',
+      'test-overwrite',
+      '__proto__',
+      'constructor',
+    ]) {
       removeValidator(name);
     }
   });
@@ -45,13 +58,21 @@ describe('validators', () => {
     });
 
     it('rejects invalid names with INVALID_VALIDATOR', () => {
-      expect(thrown(() => addValidator('', () => true)).message).toBe('Validator name must be a non-empty string');
-      expect(thrown(() => addValidator(null as unknown as string, () => true)).code).toBe('INVALID_VALIDATOR');
+      expect(thrown(() => addValidator('', () => true)).message).toBe(
+        'Validator name must be a non-empty string'
+      );
+      expect(thrown(() => addValidator(null as unknown as string, () => true)).code).toBe(
+        'INVALID_VALIDATOR'
+      );
     });
 
     it('rejects non-functions with INVALID_VALIDATOR', () => {
-      expect(thrown(() => addValidator('test', null as unknown as () => boolean)).message).toBe('Validator must be a function');
-      expect(thrown(() => addValidator('test', 'nope' as unknown as () => boolean)).code).toBe('INVALID_VALIDATOR');
+      expect(thrown(() => addValidator('test', null as unknown as () => boolean)).message).toBe(
+        'Validator must be a function'
+      );
+      expect(thrown(() => addValidator('test', 'nope' as unknown as () => boolean)).code).toBe(
+        'INVALID_VALIDATOR'
+      );
     });
 
     it('overwrites an existing validator', () => {
@@ -84,7 +105,9 @@ describe('validators', () => {
 
     it('rejects invalid names', () => {
       expect(thrown(() => removeValidator('')).code).toBe('INVALID_VALIDATOR');
-      expect(thrown(() => removeValidator(null as unknown as string)).code).toBe('INVALID_VALIDATOR');
+      expect(thrown(() => removeValidator(null as unknown as string)).code).toBe(
+        'INVALID_VALIDATOR'
+      );
     });
 
     it('ignores unknown names', () => {
@@ -135,7 +158,9 @@ describe('validators', () => {
     });
 
     it('reports an unknown name even after a failing validator', () => {
-      expect(thrown(() => applyValidators(80, ['privileged', 'nope'])).code).toBe('UNKNOWN_VALIDATOR');
+      expect(thrown(() => applyValidators(80, ['privileged', 'nope'])).code).toBe(
+        'UNKNOWN_VALIDATOR'
+      );
     });
 
     it('ignores a non-function entry placed on builtInValidators', () => {

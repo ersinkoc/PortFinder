@@ -10,7 +10,7 @@ import {
   removeValidator,
   PortFinderError,
   type PortFinderOptions,
-  type PortReservation
+  type PortReservation,
 } from '../src/index';
 import {
   listen,
@@ -21,7 +21,7 @@ import {
   openServerHandles,
   hasIPv6Loopback,
   privilegedPortsRestricted,
-  itIf
+  itIf,
 } from './helpers';
 
 const ipv6 = hasIPv6Loopback();
@@ -80,10 +80,13 @@ describe('public API', () => {
       expect(await tryListen(port, '::')).toBe('EADDRINUSE');
     });
 
-    itIf(privilegedPortsRestricted())('tells permission problems apart from ports in use', async () => {
-      expect(await getPortStatus(80)).toBe('permission-denied');
-      expect(await isPortAvailable(80)).toBe(false);
-    });
+    itIf(privilegedPortsRestricted())(
+      'tells permission problems apart from ports in use',
+      async () => {
+        expect(await getPortStatus(80)).toBe('permission-denied');
+        expect(await isPortAvailable(80)).toBe(false);
+      }
+    );
 
     it('settles when a client connects while the port is being probed', async () => {
       const port = await ephemeralPort();
@@ -107,10 +110,16 @@ describe('public API', () => {
     it('takes a per-probe timeout option', async () => {
       const port = await ephemeralPort();
       expect(await isPortAvailable(port, '127.0.0.1', { timeout: 1000 })).toBe(true);
-      expect(await getPortStatus(port, '127.0.0.1', null as unknown as undefined)).toBe('available');
+      expect(await getPortStatus(port, '127.0.0.1', null as unknown as undefined)).toBe(
+        'available'
+      );
       expect(await getPortStatus(port, '127.0.0.1', {})).toBe('available');
-      expect((await rejection(isPortAvailable(port, '127.0.0.1', { timeout: 0 }))).code).toBe('INVALID_OPTIONS');
-      expect((await rejection(getPortStatus(port, '127.0.0.1', 5 as never))).code).toBe('INVALID_OPTIONS');
+      expect((await rejection(isPortAvailable(port, '127.0.0.1', { timeout: 0 }))).code).toBe(
+        'INVALID_OPTIONS'
+      );
+      expect((await rejection(getPortStatus(port, '127.0.0.1', 5 as never))).code).toBe(
+        'INVALID_OPTIONS'
+      );
     });
 
     it('rejects with TIMEOUT instead of hanging when a probe never completes', async () => {
@@ -120,11 +129,37 @@ describe('public API', () => {
         return this;
       };
       try {
-        expect((await rejection(isPortAvailable(port, '127.0.0.1', { timeout: 50 }))).code).toBe('TIMEOUT');
-        expect((await rejection(findPort({ start: port, end: port, host: '127.0.0.1', timeout: 50 }))).code).toBe('TIMEOUT');
-        expect((await rejection(findPorts(2, { start: port, end: port + 1, host: '127.0.0.1', timeout: 50 }))).code).toBe('TIMEOUT');
-        expect((await rejection(findPorts(2, { start: port, end: port + 1, host: '127.0.0.1', consecutive: true, timeout: 50 }))).code).toBe('TIMEOUT');
-        expect((await rejection(reservePort({ start: port, end: port, host: '127.0.0.1', timeout: 50 }))).code).toBe('TIMEOUT');
+        expect((await rejection(isPortAvailable(port, '127.0.0.1', { timeout: 50 }))).code).toBe(
+          'TIMEOUT'
+        );
+        expect(
+          (await rejection(findPort({ start: port, end: port, host: '127.0.0.1', timeout: 50 })))
+            .code
+        ).toBe('TIMEOUT');
+        expect(
+          (
+            await rejection(
+              findPorts(2, { start: port, end: port + 1, host: '127.0.0.1', timeout: 50 })
+            )
+          ).code
+        ).toBe('TIMEOUT');
+        expect(
+          (
+            await rejection(
+              findPorts(2, {
+                start: port,
+                end: port + 1,
+                host: '127.0.0.1',
+                consecutive: true,
+                timeout: 50,
+              })
+            )
+          ).code
+        ).toBe('TIMEOUT');
+        expect(
+          (await rejection(reservePort({ start: port, end: port, host: '127.0.0.1', timeout: 50 })))
+            .code
+        ).toBe('TIMEOUT');
       } finally {
         Server.prototype.listen = realListen;
       }
@@ -166,13 +201,23 @@ describe('public API', () => {
 
     it('respects start, end and exclude', async () => {
       const start = await freeStart();
-      const port = await findPort({ start, end: start + 10, exclude: [start, start + 1], host: '127.0.0.1' });
+      const port = await findPort({
+        start,
+        end: start + 10,
+        exclude: [start, start + 1],
+        host: '127.0.0.1',
+      });
       expect(port).toBeGreaterThanOrEqual(start + 2);
       expect(port).toBeLessThanOrEqual(start + 10);
     });
 
     it('applies validators', async () => {
-      const port = await findPort({ start: 1000, end: 2000, validators: ['privileged'], host: '127.0.0.1' });
+      const port = await findPort({
+        start: 1000,
+        end: 2000,
+        validators: ['privileged'],
+        host: '127.0.0.1',
+      });
       expect(port).toBeGreaterThanOrEqual(1024);
     });
 
@@ -203,7 +248,7 @@ describe('public API', () => {
         ['validators not an array', { validators: 'privileged' }, 'INVALID_OPTIONS'],
         ['unknown validator', { validators: ['nope'] }, 'UNKNOWN_VALIDATOR'],
         ['inherited property as validator', { validators: ['toString'] }, 'UNKNOWN_VALIDATOR'],
-        ['options not an object', 'fast', 'INVALID_OPTIONS']
+        ['options not an object', 'fast', 'INVALID_OPTIONS'],
       ];
 
       it.each(cases)('%s -> %s', async (_name, options, code) => {
@@ -222,7 +267,9 @@ describe('public API', () => {
       });
 
       it('rejects an unknown validator even when the range is empty after exclusions', async () => {
-        const error = await rejection(findPort({ start: 30000, end: 30000, exclude: [30000], validators: ['nope'] }));
+        const error = await rejection(
+          findPort({ start: 30000, end: 30000, exclude: [30000], validators: ['nope'] })
+        );
         expect(error.code).toBe('UNKNOWN_VALIDATOR');
       });
     });
@@ -240,7 +287,11 @@ describe('public API', () => {
     });
 
     it('finds consecutive ports', async () => {
-      const ports = await findPorts(3, { start: await freeStart(), consecutive: true, host: '127.0.0.1' });
+      const ports = await findPorts(3, {
+        start: await freeStart(),
+        consecutive: true,
+        host: '127.0.0.1',
+      });
       expect(ports).toHaveLength(3);
       expect(ports[1]).toBe((ports[0] as number) + 1);
       expect(ports[2]).toBe((ports[0] as number) + 2);
@@ -249,7 +300,10 @@ describe('public API', () => {
     it('uses custom validators', async () => {
       addValidator('even-only', (port) => port % 2 === 0);
       try {
-        const ports = await findPorts(2, { start: await freeStart(), validators: ['even-only', 'privileged'] });
+        const ports = await findPorts(2, {
+          start: await freeStart(),
+          validators: ['even-only', 'privileged'],
+        });
         for (const port of ports) {
           expect(port % 2).toBe(0);
         }
@@ -265,7 +319,9 @@ describe('public API', () => {
     });
 
     it('validates options', async () => {
-      expect((await rejection(findPorts(2, { exclude: ['x' as unknown as number] }))).code).toBe('INVALID_OPTIONS');
+      expect((await rejection(findPorts(2, { exclude: ['x' as unknown as number] }))).code).toBe(
+        'INVALID_OPTIONS'
+      );
     });
   });
 
@@ -293,7 +349,9 @@ describe('public API', () => {
 
     it('never hands the same port to concurrent callers', async () => {
       const start = await freeStart();
-      const batch = await Promise.all(Array.from({ length: 20 }, () => reservePort({ start, end: Math.min(start + 200, 65535) })));
+      const batch = await Promise.all(
+        Array.from({ length: 20 }, () => reservePort({ start, end: Math.min(start + 200, 65535) }))
+      );
       reservations.push(...batch);
       const ports = batch.map((reservation) => reservation.port);
       expect(new Set(ports).size).toBe(ports.length);
@@ -303,7 +361,11 @@ describe('public API', () => {
       const start = await freeStart();
       const reservation = await reservePort({ start, host: '127.0.0.1' });
       reservations.push(reservation);
-      const port = await findPort({ start: reservation.port, end: Math.min(reservation.port + 20, 65535), host: '127.0.0.1' });
+      const port = await findPort({
+        start: reservation.port,
+        end: Math.min(reservation.port + 20, 65535),
+        host: '127.0.0.1',
+      });
       expect(port).not.toBe(reservation.port);
     });
 
@@ -314,7 +376,7 @@ describe('public API', () => {
         end: Math.min(taken + 30, 65535),
         exclude: [taken + 1],
         validators: ['privileged'],
-        host: '127.0.0.1'
+        host: '127.0.0.1',
       });
       reservations.push(reservation);
       expect(reservation.port).toBeGreaterThan(taken + 1);
@@ -359,7 +421,9 @@ describe('public API', () => {
 
     it('rejects a host that is not local with CHECK_FAILED and frees its claim', async () => {
       const start = await freeStart();
-      expect((await rejection(reservePort({ start, end: start, host: '192.0.2.1' }))).code).toBe('CHECK_FAILED');
+      expect((await rejection(reservePort({ start, end: start, host: '192.0.2.1' }))).code).toBe(
+        'CHECK_FAILED'
+      );
       const reservation = await reservePort({ start, end: start, host: '127.0.0.1' });
       reservations.push(reservation);
       expect(reservation.port).toBe(start);

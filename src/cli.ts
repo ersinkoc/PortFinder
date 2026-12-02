@@ -24,7 +24,7 @@ export interface CLIOutput {
 
 const consoleOutput: CLIOutput = {
   out: (line) => console.log(line),
-  err: (line) => console.error(line)
+  err: (line) => console.error(line),
 };
 
 function requireValue(flag: string, value: string | undefined): string {
@@ -78,7 +78,9 @@ export function parseArgs(args: string[]): CLIOptions {
         break;
       case '-x':
       case '--exclude':
-        options.exclude = parseList(arg, next).map((item) => parseInteger(arg, 'excluded port', item));
+        options.exclude = parseList(arg, next).map((item) =>
+          parseInteger(arg, 'excluded port', item)
+        );
         i++;
         break;
       case '-H':
@@ -164,9 +166,10 @@ export function printHelp(): void {
 function reportError(error: unknown, json: boolean | undefined, output: CLIOutput): void {
   const message = error instanceof Error ? error.message : 'Unknown error';
   if (json) {
-    const payload = error instanceof PortFinderError
-      ? { message, code: error.code, details: error.details }
-      : { message };
+    const payload =
+      error instanceof PortFinderError
+        ? { message, code: error.code, details: error.details }
+        : { message };
     output.err(JSON.stringify({ error: payload }));
   } else {
     output.err(`Error: ${message}`);
@@ -198,7 +201,9 @@ export async function main(args: string[], output: CLIOutput = consoleOutput): P
       if (options.json) {
         output.out(JSON.stringify({ port: options.check, available, status }));
       } else if (status === 'permission-denied') {
-        output.out(`Port ${options.check} is not permitted (binding it requires elevated privileges)`);
+        output.out(
+          `Port ${options.check} is not permitted (binding it requires elevated privileges)`
+        );
       } else {
         output.out(`Port ${options.check} is ${available ? 'available' : 'in use'}`);
       }
@@ -212,7 +217,7 @@ export async function main(args: string[], output: CLIOutput = consoleOutput): P
       exclude: options.exclude,
       host: options.host,
       validators: options.validators,
-      consecutive: options.consecutive
+      consecutive: options.consecutive,
     };
 
     if (count === 1) {
@@ -224,7 +229,11 @@ export async function main(args: string[], output: CLIOutput = consoleOutput): P
     }
     return 0;
   } catch (error) {
-    reportError(error, options.json ?? args.some((arg) => arg === '-j' || arg === '--json'), output);
+    reportError(
+      error,
+      options.json ?? args.some((arg) => arg === '-j' || arg === '--json'),
+      output
+    );
     return 1;
   }
 }

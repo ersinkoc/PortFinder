@@ -58,7 +58,11 @@ export function hasIPv6Loopback(): boolean {
 
 /** True when this process cannot bind privileged ports (non-root Linux with the default sysctl). */
 export function privilegedPortsRestricted(): boolean {
-  if (process.platform !== 'linux' || typeof process.getuid !== 'function' || process.getuid() === 0) {
+  if (
+    process.platform !== 'linux' ||
+    typeof process.getuid !== 'function' ||
+    process.getuid() === 0
+  ) {
     return false;
   }
   try {

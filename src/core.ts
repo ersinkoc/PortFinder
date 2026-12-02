@@ -97,11 +97,13 @@ function startProbeTimer(
     return undefined;
   }
   return setTimeout(() => {
-    onTimeout(new PortFinderError(
-      `Checking port ${port} on ${target.address} timed out after ${timeout}ms`,
-      'TIMEOUT',
-      { port, host: target.address, timeout }
-    ));
+    onTimeout(
+      new PortFinderError(
+        `Checking port ${port} on ${target.address} timed out after ${timeout}ms`,
+        'TIMEOUT',
+        { port, host: target.address, timeout }
+      )
+    );
   }, timeout);
 }
 
@@ -196,11 +198,15 @@ function probe(port: number, target: ProbeTarget, timeout: number): Promise<Port
         settle(() => resolve(result));
         return;
       }
-      settle(() => reject(new PortFinderError(
-        `Cannot check port ${port} on ${target.address}: ${error.message}`,
-        'CHECK_FAILED',
-        { port, host: target.address, cause: error.code }
-      )));
+      settle(() =>
+        reject(
+          new PortFinderError(
+            `Cannot check port ${port} on ${target.address}: ${error.message}`,
+            'CHECK_FAILED',
+            { port, host: target.address, cause: error.code }
+          )
+        )
+      );
     });
 
     server.once('listening', () => {
@@ -249,7 +255,11 @@ export async function probeTargets(
  * @param timeout - Limit in ms for each bind attempt (default: 2000; `Infinity` disables it)
  * @throws {PortFinderError} `INVALID_PORT`, `INVALID_OPTIONS`, `CHECK_FAILED` when the host cannot be used at all, or `TIMEOUT`
  */
-export async function getPortStatus(port: number, host?: string, timeout: number = DEFAULT_TIMEOUT): Promise<PortStatus> {
+export async function getPortStatus(
+  port: number,
+  host?: string,
+  timeout: number = DEFAULT_TIMEOUT
+): Promise<PortStatus> {
   validatePort(port);
   validateTimeout(timeout);
   if (reservedPorts.has(port)) {
@@ -266,7 +276,11 @@ export async function getPortStatus(port: number, host?: string, timeout: number
  * @returns Promise resolving to true if available, false if in use or not permitted
  * @throws {PortFinderError} `INVALID_PORT`, `INVALID_OPTIONS`, `CHECK_FAILED` when the host cannot be used at all, or `TIMEOUT`
  */
-export async function checkPort(port: number, host?: string, timeout: number = DEFAULT_TIMEOUT): Promise<boolean> {
+export async function checkPort(
+  port: number,
+  host?: string,
+  timeout: number = DEFAULT_TIMEOUT
+): Promise<boolean> {
   return (await getPortStatus(port, host, timeout)) === 'available';
 }
 

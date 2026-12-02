@@ -28,10 +28,24 @@ describe('CLI', () => {
 
   describe('parseArgs', () => {
     it('parses every option', () => {
-      expect(parseArgs([
-        '-s', '3000', '-e', '4000', '-x', '3001, 3002', '-H', '127.0.0.1',
-        '-c', '5', '--consecutive', '-v', 'privileged,common-ports', '-j'
-      ])).toEqual({
+      expect(
+        parseArgs([
+          '-s',
+          '3000',
+          '-e',
+          '4000',
+          '-x',
+          '3001, 3002',
+          '-H',
+          '127.0.0.1',
+          '-c',
+          '5',
+          '--consecutive',
+          '-v',
+          'privileged,common-ports',
+          '-j',
+        ])
+      ).toEqual({
         start: 3000,
         end: 4000,
         exclude: [3001, 3002],
@@ -39,10 +53,33 @@ describe('CLI', () => {
         count: 5,
         consecutive: true,
         validators: ['privileged', 'common-ports'],
-        json: true
+        json: true,
       });
-      expect(parseArgs(['--start', '1', '--end', '2', '--exclude', '1', '--host', '::1', '--count', '1', '--validators', 'a', '--json']))
-        .toEqual({ start: 1, end: 2, exclude: [1], host: '::1', count: 1, validators: ['a'], json: true });
+      expect(
+        parseArgs([
+          '--start',
+          '1',
+          '--end',
+          '2',
+          '--exclude',
+          '1',
+          '--host',
+          '::1',
+          '--count',
+          '1',
+          '--validators',
+          'a',
+          '--json',
+        ])
+      ).toEqual({
+        start: 1,
+        end: 2,
+        exclude: [1],
+        host: '::1',
+        count: 1,
+        validators: ['a'],
+        json: true,
+      });
       expect(parseArgs(['--check', '3000'])).toEqual({ check: 3000 });
       expect(parseArgs(['-h'])).toEqual({ help: true });
       expect(parseArgs(['--help'])).toEqual({ help: true });
@@ -68,7 +105,7 @@ describe('CLI', () => {
       [['-H', '--json'], 'Option -H requires a value'],
       [['-v'], 'Option -v requires a value'],
       [['--bogus'], 'Unknown option: "--bogus"'],
-      [['3000'], 'Unknown option: "3000"']
+      [['3000'], 'Unknown option: "3000"'],
     ])('rejects %p', (args, message) => {
       expect(() => parseArgs(args)).toThrow(message);
     });
@@ -79,7 +116,14 @@ describe('CLI', () => {
       const result = await run(['--help']);
       expect(result.code).toBe(0);
       expect(result.stdout).toBe(helpText());
-      for (const text of ['Usage:', 'Options:', 'Examples:', '-V, --version', '--check', 'Exit codes:']) {
+      for (const text of [
+        'Usage:',
+        'Options:',
+        'Examples:',
+        '-V, --version',
+        '--check',
+        'Exit codes:',
+      ]) {
         expect(result.stdout).toContain(text);
       }
     });
@@ -130,7 +174,16 @@ describe('CLI', () => {
       expect(plain.code).toBe(0);
       expect(plain.stdout.split(' ')).toHaveLength(3);
 
-      const consecutive = await run(['-c', '3', '--consecutive', '-j', '-s', String(start), '-H', '127.0.0.1']);
+      const consecutive = await run([
+        '-c',
+        '3',
+        '--consecutive',
+        '-j',
+        '-s',
+        String(start),
+        '-H',
+        '127.0.0.1',
+      ]);
       const { ports } = JSON.parse(consecutive.stdout) as { ports: number[] };
       expect(ports).toHaveLength(3);
       expect(ports[2]).toBe((ports[0] as number) + 2);
@@ -144,7 +197,16 @@ describe('CLI', () => {
 
     it('excludes ports and applies validators', async () => {
       const start = await ephemeralPort();
-      const result = await run(['-s', String(start), '-x', `${start},${start + 1}`, '-v', 'privileged', '-H', '127.0.0.1']);
+      const result = await run([
+        '-s',
+        String(start),
+        '-x',
+        `${start},${start + 1}`,
+        '-v',
+        'privileged',
+        '-H',
+        '127.0.0.1',
+      ]);
       expect(Number(result.stdout)).toBeGreaterThan(start + 1);
     });
   });
@@ -160,7 +222,11 @@ describe('CLI', () => {
       const server = await listen(0, '127.0.0.1');
       servers.push(server);
       const port = portOf(server);
-      expect(await run(['--check', String(port)])).toEqual({ code: 1, stdout: `Port ${port} is in use`, stderr: '' });
+      expect(await run(['--check', String(port)])).toEqual({
+        code: 1,
+        stdout: `Port ${port} is in use`,
+        stderr: '',
+      });
       const json = await run(['--check', String(port), '--json']);
       expect(JSON.parse(json.stdout)).toEqual({ port, available: false, status: 'in-use' });
     });
@@ -183,7 +249,7 @@ describe('CLI', () => {
       [['-s', '45000', '-e', '45000', '-x', '45000']],
       [['-c', '10', '-s', '49000', '-e', '49002']],
       [['--nope']],
-      [['-s']]
+      [['-s']],
     ])('%p exits 1 with a message on stderr', async (args) => {
       const result = await run(args);
       expect(result.code).toBe(1);
@@ -194,7 +260,9 @@ describe('CLI', () => {
     it('reports PortFinderError details as JSON', async () => {
       const result = await run(['-j', '-s', '45000', '-e', '45000', '-x', '45000']);
       expect(result.code).toBe(1);
-      const { error } = JSON.parse(result.stderr) as { error: { message: string; code: string; details: unknown } };
+      const { error } = JSON.parse(result.stderr) as {
+        error: { message: string; code: string; details: unknown };
+      };
       expect(error.code).toBe('NO_AVAILABLE_PORT');
       expect(error.details).toMatchObject({ start: 45000 });
     });
@@ -202,14 +270,18 @@ describe('CLI', () => {
     it('reports argument errors as JSON when --json was requested', async () => {
       const result = await run(['--json', '-s', 'abc']);
       expect(result.code).toBe(1);
-      expect(JSON.parse(result.stderr)).toEqual({ error: { message: 'Invalid start port: "abc". Must be a number.' } });
+      expect(JSON.parse(result.stderr)).toEqual({
+        error: { message: 'Invalid start port: "abc". Must be a number.' },
+      });
     });
 
     it('writes errors to stderr by default', async () => {
       const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
       try {
         expect(await main(['--bogus'])).toBe(1);
-        expect(spy).toHaveBeenCalledWith('Error: Unknown option: "--bogus". Run port-finder --help for usage.');
+        expect(spy).toHaveBeenCalledWith(
+          'Error: Unknown option: "--bogus". Run port-finder --help for usage.'
+        );
       } finally {
         spy.mockRestore();
       }
@@ -223,7 +295,7 @@ describe('CLI', () => {
             // eslint-disable-next-line @typescript-eslint/only-throw-error -- the CLI must report non-Error throwables
             throw 'boom';
           },
-          err: (line) => console.error(line)
+          err: (line) => console.error(line),
         };
         expect(await main(['--version'], output)).toBe(1);
         expect(spy).toHaveBeenCalledWith('Error: Unknown error');

@@ -9,14 +9,17 @@ const cjs = require('@oxog/port-finder');
 const assert = (condition, message) => {
   if (!condition) throw new Error(`smoke.mjs: ${message}`);
 };
-const listen = (port, host) => new Promise((resolve, reject) => {
-  const server = createServer();
-  server.once('error', reject);
-  server.listen({ port, host }, () => resolve(server));
-});
+const listen = (port, host) =>
+  new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen({ port, host }, () => resolve(server));
+  });
 const close = (server) => new Promise((resolve) => server.close(() => resolve()));
 
-const { version } = JSON.parse(readFileSync(new URL('./node_modules/@oxog/port-finder/package.json', import.meta.url), 'utf8'));
+const { version } = JSON.parse(
+  readFileSync(new URL('./node_modules/@oxog/port-finder/package.json', import.meta.url), 'utf8')
+);
 assert(esm.VERSION === version, `VERSION ${esm.VERSION} !== ${version}`);
 assert(cjs.VERSION === version, 'CJS VERSION mismatch');
 
@@ -38,11 +41,17 @@ try {
   await esm.findPort({ validators: ['nope'] });
   throw new Error('expected UNKNOWN_VALIDATOR');
 } catch (error) {
-  assert(error instanceof esm.PortFinderError && error.code === 'UNKNOWN_VALIDATOR', `got ${error}`);
+  assert(
+    error instanceof esm.PortFinderError && error.code === 'UNKNOWN_VALIDATOR',
+    `got ${error}`
+  );
 }
 
 // Reservations hold the port until released and are never shared.
-const [a, b] = await Promise.all([esm.reservePort({ start: 41000 }), esm.reservePort({ start: 41000 })]);
+const [a, b] = await Promise.all([
+  esm.reservePort({ start: 41000 }),
+  esm.reservePort({ start: 41000 }),
+]);
 assert(a.port !== b.port, 'concurrent reservations share a port');
 await Promise.all([a.release(), b.release()]);
 console.log('smoke.mjs ok');

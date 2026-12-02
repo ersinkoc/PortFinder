@@ -6,10 +6,21 @@ import * as portFinder from '../src/index';
 describe('package entry', () => {
   it('exports the documented API', () => {
     const functions = [
-      'isPortAvailable', 'getPortStatus', 'findPort', 'findPorts', 'reservePort',
-      'addValidator', 'removeValidator', 'getValidator', 'applyValidators',
-      'validatePort', 'validatePortRange', 'checkPort', 'scanPorts', 'scanPortsParallel',
-      'PortFinderError'
+      'isPortAvailable',
+      'getPortStatus',
+      'findPort',
+      'findPorts',
+      'reservePort',
+      'addValidator',
+      'removeValidator',
+      'getValidator',
+      'applyValidators',
+      'validatePort',
+      'validatePortRange',
+      'checkPort',
+      'scanPorts',
+      'scanPortsParallel',
+      'PortFinderError',
     ] as const;
     for (const name of functions) {
       expect(typeof portFinder[name]).toBe('function');
@@ -18,7 +29,9 @@ describe('package entry', () => {
   });
 
   it('VERSION matches package.json', () => {
-    const manifest = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8')) as { version: string };
+    const manifest = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8')) as {
+      version: string;
+    };
     expect(portFinder.VERSION).toBe(manifest.version);
   });
 });

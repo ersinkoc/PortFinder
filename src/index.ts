@@ -1,4 +1,10 @@
-import { type CheckOptions, type PortFinderOptions, PortFinderError, type PortReservation, type PortStatus } from './types';
+import {
+  type CheckOptions,
+  type PortFinderOptions,
+  PortFinderError,
+  type PortReservation,
+  type PortStatus,
+} from './types';
 import {
   getPortStatus as getStatus,
   validatePortRange,
@@ -8,7 +14,7 @@ import {
   reservedPorts,
   holdPort,
   validateTimeout,
-  DEFAULT_TIMEOUT
+  DEFAULT_TIMEOUT,
 } from './core';
 import { resolveValidators } from './validators';
 
@@ -50,7 +56,7 @@ function normalizeOptions(options: PortFinderOptions | undefined): NormalizedOpt
     host,
     validators = [],
     consecutive = false,
-    timeout = DEFAULT_TIMEOUT
+    timeout = DEFAULT_TIMEOUT,
   } = options;
 
   validatePortRange(start, end);
@@ -61,7 +67,10 @@ function normalizeOptions(options: PortFinderOptions | undefined): NormalizedOpt
   }
   for (const port of exclude) {
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
-      throw invalidOption('exclude must only contain integers between 1 and 65535', { exclude, port });
+      throw invalidOption('exclude must only contain integers between 1 and 65535', {
+        exclude,
+        port,
+      });
     }
   }
 
@@ -73,9 +82,10 @@ function normalizeOptions(options: PortFinderOptions | undefined): NormalizedOpt
     throw invalidOption('validators must be an array of validator names', { validators });
   }
   const resolved = resolveValidators(validators);
-  const validator = resolved.length > 0
-    ? (port: number): boolean => resolved.every((check) => check(port))
-    : undefined;
+  const validator =
+    resolved.length > 0
+      ? (port: number): boolean => resolved.every((check) => check(port))
+      : undefined;
 
   return {
     start,
@@ -86,7 +96,7 @@ function normalizeOptions(options: PortFinderOptions | undefined): NormalizedOpt
     validatorNames: validators,
     validator,
     consecutive: Boolean(consecutive),
-    timeout
+    timeout,
   };
 }
 
@@ -108,7 +118,11 @@ function checkTimeout(options: CheckOptions | undefined): number {
  * @returns Promise resolving to true if the port can be bound, false if it is in use or not permitted
  * @throws {PortFinderError} `INVALID_PORT`, `INVALID_OPTIONS`, `CHECK_FAILED` if the host cannot be bound at all, or `TIMEOUT`
  */
-export async function isPortAvailable(port: number, host?: string, options?: CheckOptions): Promise<boolean> {
+export async function isPortAvailable(
+  port: number,
+  host?: string,
+  options?: CheckOptions
+): Promise<boolean> {
   return (await getStatus(port, host, checkTimeout(options))) === 'available';
 }
 
@@ -120,7 +134,11 @@ export async function isPortAvailable(port: number, host?: string, options?: Che
  * @param options - `timeout`: limit in ms for each bind attempt (default: 2000)
  * @throws {PortFinderError} `INVALID_PORT`, `INVALID_OPTIONS`, `CHECK_FAILED` if the host cannot be bound at all, or `TIMEOUT`
  */
-export async function getPortStatus(port: number, host?: string, options?: CheckOptions): Promise<PortStatus> {
+export async function getPortStatus(
+  port: number,
+  host?: string,
+  options?: CheckOptions
+): Promise<PortStatus> {
   return getStatus(port, host, checkTimeout(options));
 }
 
@@ -131,9 +149,19 @@ export async function getPortStatus(port: number, host?: string, options?: Check
  * @throws {PortFinderError} If no available port is found
  */
 export async function findPort(options: PortFinderOptions = {}): Promise<number> {
-  const { start, end, exclude, excludeSet, host, validatorNames, validator, timeout } = normalizeOptions(options);
+  const { start, end, exclude, excludeSet, host, validatorNames, validator, timeout } =
+    normalizeOptions(options);
 
-  const results = await scanPortsParallel(start, end, host, excludeSet, validator, 1, undefined, timeout);
+  const results = await scanPortsParallel(
+    start,
+    end,
+    host,
+    excludeSet,
+    validator,
+    1,
+    undefined,
+    timeout
+  );
 
   if (results.length === 0) {
     throw new PortFinderError(
@@ -155,14 +183,11 @@ export async function findPort(options: PortFinderOptions = {}): Promise<number>
  */
 export async function findPorts(count: number, options: PortFinderOptions = {}): Promise<number[]> {
   if (!Number.isInteger(count) || count <= 0) {
-    throw new PortFinderError(
-      'Count must be a positive integer',
-      'INVALID_COUNT',
-      { count }
-    );
+    throw new PortFinderError('Count must be a positive integer', 'INVALID_COUNT', { count });
   }
 
-  const { start, end, excludeSet, host, validator, consecutive, timeout } = normalizeOptions(options);
+  const { start, end, excludeSet, host, validator, consecutive, timeout } =
+    normalizeOptions(options);
 
   const results = consecutive
     ? await scanPorts(start, end, host, excludeSet, validator, count, true, timeout)
@@ -195,7 +220,8 @@ export async function findPorts(count: number, options: PortFinderOptions = {}):
  * @throws {PortFinderError} `NO_AVAILABLE_PORT` if every port in the range is taken
  */
 export async function reservePort(options: PortFinderOptions = {}): Promise<PortReservation> {
-  const { start, end, exclude, excludeSet, host, validatorNames, validator, timeout } = normalizeOptions(options);
+  const { start, end, exclude, excludeSet, host, validatorNames, validator, timeout } =
+    normalizeOptions(options);
 
   const held = await reserve(start, end, host, excludeSet, validator, holdPort, timeout);
   if (!held) {
@@ -221,11 +247,17 @@ export async function reservePort(options: PortFinderOptions = {}): Promise<Port
         });
       }
       return released;
-    }
+    },
   };
 }
 
 export { VERSION } from './version';
-export { addValidator, removeValidator, getValidator, applyValidators, builtInValidators } from './validators';
+export {
+  addValidator,
+  removeValidator,
+  getValidator,
+  applyValidators,
+  builtInValidators,
+} from './validators';
 export { validatePort, validatePortRange, checkPort, scanPorts, scanPortsParallel } from './core';
 export * from './types';

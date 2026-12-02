@@ -14,8 +14,15 @@ const assert = (condition, message) => {
   assert(typeof portFinder.addValidator === 'function', 'addValidator export');
 
   // The installed bin.
-  const bin = join(__dirname, 'node_modules', '@oxog', 'port-finder', require('@oxog/port-finder/package.json').bin['port-finder']);
-  const run = (...args) => execFileSync(process.execPath, [bin, ...args], { encoding: 'utf8' }).trim();
+  const bin = join(
+    __dirname,
+    'node_modules',
+    '@oxog',
+    'port-finder',
+    require('@oxog/port-finder/package.json').bin['port-finder']
+  );
+  const run = (...args) =>
+    execFileSync(process.execPath, [bin, ...args], { encoding: 'utf8' }).trim();
   assert(run('--version') === version, '--version');
   assert(run('--help').includes('port-finder - Find available network ports'), '--help');
   const found = JSON.parse(run('--json', '--start', '43000', '--count', '2'));
