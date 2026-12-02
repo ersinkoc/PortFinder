@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-02
+
 ### Fixed
 - `reservation.release()` never resolved once any client had connected to the reserved
   port (for example a health check or a script polling the port), and a client
