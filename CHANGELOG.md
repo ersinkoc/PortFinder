@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+- README "Error Handling" example compiles under TypeScript `strict`: the caught `error` is `unknown` there, so the
+  example checks `error instanceof PortFinderError` before reading `error.code`, and loads `PortFinderError` with
+  `findPort`. The `PortFinderError` declaration under "Types" marks `code` and `details` `readonly`, as the class
+  declares them.
+
+### Internal
+- `tests/readme/readme-examples.test.ts` runs every README example verbatim against an in-memory port table
+  (`net.createServer` faked at the package seam, no real socket bound) and checks the results the README states.
+  A drift guard fails when a README block changes without the test, and checks that every name a README block
+  loads is exported by the package.
+
 ## [1.3.0] - 2026-12-02
 
 ### Added

@@ -233,8 +233,8 @@ interface PortReservation {
 }
 
 class PortFinderError extends Error {
-  code: string;
-  details?: unknown;
+  readonly code: string;
+  readonly details?: unknown;
 }
 ```
 
@@ -254,10 +254,12 @@ All errors thrown by this package are instances of `PortFinderError` with specif
 - `TIMEOUT` - Binding or closing the socket for one port check took longer than `timeout`
 
 ```javascript
+const { findPort, PortFinderError } = require('@oxog/port-finder');
+
 try {
   const port = await findPort({ start: 80, end: 80 });
 } catch (error) {
-  if (error.code === 'NO_AVAILABLE_PORT') {
+  if (error instanceof PortFinderError && error.code === 'NO_AVAILABLE_PORT') {
     console.error('No available port found in the specified range');
   }
 }
