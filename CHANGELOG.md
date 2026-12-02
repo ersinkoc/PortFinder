@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-02
+
 ### Documentation
 - README "Error Handling" example compiles under TypeScript `strict`: the caught `error` is `unknown` there, so the
   example checks `error instanceof PortFinderError` before reading `error.code`, and loads `PortFinderError` with
