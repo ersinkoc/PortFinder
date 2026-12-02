@@ -117,11 +117,21 @@ export function classifyBindError(
 }
 
 /**
+ * A server for probing or holding a port. A client may connect while it is
+ * bound (e.g. something polling the port until a server comes up); such
+ * connections are dropped at once, because `close()` waits for every open
+ * connection and an accepted socket would keep the process alive.
+ */
+function createPortServer(): Server {
+  return createServer((socket) => socket.destroy());
+}
+
+/**
  * Binds `port` on `target`. Resolves once the probe socket is fully closed.
  */
 function probe(port: number, target: ProbeTarget): Promise<PortStatus | 'skip'> {
   return new Promise((resolve, reject) => {
-    const server = createServer();
+    const server = createPortServer();
 
     server.once('error', (error: NodeJS.ErrnoException) => {
       // A failed listen() leaves no bound handle behind.
@@ -314,7 +324,7 @@ export async function scanPortsParallel(
  */
 export async function holdPort(port: number, targets: readonly ProbeTarget[]): Promise<Server | undefined> {
   for (const target of targets) {
-    const server = createServer();
+    const server = createPortServer();
     const result = await new Promise<'ok' | PortStatus | 'skip' | 'error'>((resolve) => {
       server.once('error', (error: NodeJS.ErrnoException) => {
         resolve(classifyBindError(error.code, target.optional));

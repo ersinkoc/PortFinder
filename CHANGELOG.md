@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `reservation.release()` never resolved once any client had connected to the reserved
+  port (for example a health check or a script polling the port), and a client
+  connecting while `isPortAvailable()`, `getPortStatus()`, `findPort()` or `findPorts()`
+  was probing a port made that call hang forever. The probing and holding sockets now
+  drop incoming connections immediately.
+
 ## [1.2.0] - 2026-12-02
 
 ### Changed

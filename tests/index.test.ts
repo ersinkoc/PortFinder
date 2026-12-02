@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { type Server } from 'net';
+import { Server, connect } from 'net';
 import {
   findPort,
   findPorts,
@@ -34,6 +34,15 @@ async function rejection(promise: Promise<unknown>): Promise<PortFinderError> {
     return error as PortFinderError;
   }
   throw new Error('expected the promise to reject');
+}
+
+/** Connects a client and resolves once the server side has dropped it. */
+function connectAndWaitForClose(port: number): Promise<void> {
+  return new Promise((resolve) => {
+    const socket = connect(port, '127.0.0.1');
+    socket.on('error', () => undefined);
+    socket.once('close', () => resolve());
+  });
 }
 
 /** Start of a short range that begins at a port the OS just reported free. */
@@ -74,6 +83,25 @@ describe('public API', () => {
     itIf(privilegedPortsRestricted())('tells permission problems apart from ports in use', async () => {
       expect(await getPortStatus(80)).toBe('permission-denied');
       expect(await isPortAvailable(80)).toBe(false);
+    });
+
+    it('settles when a client connects while the port is being probed', async () => {
+      const port = await ephemeralPort();
+      // Gate: hold back the probe's close() until its server has accepted a client.
+      const originalClose = Server.prototype.close;
+      let clientClosed: Promise<void> | undefined;
+      Server.prototype.close = function (this: Server, callback?: (error?: Error) => void) {
+        Server.prototype.close = originalClose;
+        clientClosed = connectAndWaitForClose(port);
+        this.once('connection', () => originalClose.call(this, callback));
+        return this;
+      };
+      try {
+        expect(await isPortAvailable(port, '127.0.0.1')).toBe(true);
+      } finally {
+        Server.prototype.close = originalClose;
+      }
+      await clientClosed;
     });
 
     it('validates the port', async () => {
@@ -280,6 +308,15 @@ describe('public API', () => {
       await reservation.release();
       await settle();
       expect(openServerHandles()).toBe(before);
+    });
+
+    it('release() settles even after a client connected to the reserved port', async () => {
+      const reservation = await reservePort({ start: await freeStart(), host: '127.0.0.1' });
+      // The holding socket drops the client instead of keeping the connection
+      // open, which would make close() - and so release() - wait forever.
+      await connectAndWaitForClose(reservation.port);
+      await reservation.release();
+      expect(await isPortAvailable(reservation.port, '127.0.0.1')).toBe(true);
     });
 
     it('throws NO_AVAILABLE_PORT when the range is exhausted', async () => {
