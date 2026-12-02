@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-02
+
 ### Added
 - `timeout` option (milliseconds, default `2000`, `Infinity` disables it) for `findPort()`,
   `findPorts()` and `reservePort()`, and an optional `{ timeout }` third argument for
