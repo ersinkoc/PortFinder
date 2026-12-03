@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-03
+
 ### Fixed
 - `findPort()`, `findPorts()` and `scanPorts()`/`scanPortsParallel()` could return a port that a concurrent
   `reservePort()` in the same process claimed while the search was probing it (before the reservation's socket was
