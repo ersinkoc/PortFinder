@@ -440,6 +440,53 @@ describe('reservation internals', () => {
     reservedPorts.delete(held?.port as number);
     await close(held?.server as Server);
   });
+
+  it('searches do not return a port that a reservation claimed while it was being probed', async () => {
+    const searches = [
+      (port: number) => scanPortsParallel(port, port, '127.0.0.1'),
+      (port: number) => scanPorts(port, port, '127.0.0.1', new Set(), undefined, 1, true),
+    ];
+    for (const search of searches) {
+      const port = await ephemeralPort();
+      const realListen = Server.prototype.listen;
+      // The search's probe of `port` waits until released; later binds go through.
+      let releaseProbe!: () => void;
+      const probing = new Promise<void>((resolve) => {
+        Server.prototype.listen = function (this: Server, ...args: unknown[]): Server {
+          Server.prototype.listen = realListen;
+          releaseProbe = () => realListen.apply(this, args as Parameters<typeof realListen>);
+          resolve();
+          return this;
+        };
+      });
+      let held: { port: number; server: Server } | undefined;
+      try {
+        const found = search(port);
+        await probing;
+        let holderEntered!: () => void;
+        let releaseHolder!: () => void;
+        const entered = new Promise<void>((resolve) => (holderEntered = resolve));
+        const gate = new Promise<void>((resolve) => (releaseHolder = resolve));
+        const reservation = reserve(port, port, '127.0.0.1', new Set(), undefined, async (p, t) => {
+          holderEntered();
+          await gate;
+          return holdPort(p, t);
+        });
+        await entered; // claimed, holding socket not bound yet
+        releaseProbe();
+        expect(await found).toEqual([]);
+        releaseHolder();
+        held = await reservation;
+        expect(held?.port).toBe(port);
+      } finally {
+        Server.prototype.listen = realListen;
+        if (held) {
+          reservedPorts.delete(held.port);
+          await close(held.server);
+        }
+      }
+    }
+  });
 });
 
 describe('probe timeouts', () => {

@@ -335,7 +335,8 @@ export async function scanPorts(
       continue;
     }
 
-    if ((await probeTargets(port, targets, timeout)) !== 'available') {
+    // A reservePort() that started meanwhile owns the port, even if it is not bound yet.
+    if ((await probeTargets(port, targets, timeout)) !== 'available' || reservedPorts.has(port)) {
       runLength = 0;
       continue;
     }
@@ -393,7 +394,8 @@ export async function scanPortsParallel(
     const batch = ports.slice(i, i + maxConcurrency);
     const statuses = await Promise.all(batch.map((port) => probeTargets(port, targets, timeout)));
     batch.forEach((port, index) => {
-      if (statuses[index] === 'available' && found.length < count) {
+      // Re-checked: a reservePort() may have claimed the port while it was probed.
+      if (statuses[index] === 'available' && !reservedPorts.has(port) && found.length < count) {
         found.push(port);
       }
     });
