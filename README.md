@@ -103,7 +103,8 @@ const free = await isPortAvailable(8080, '127.0.0.1', { timeout: 500 });
 or a concurrent `findPort()` call, can take it before you use it. To close that
 gap, reserve the port: the reservation keeps a socket bound until you release
 it, and every search in the same process skips reserved ports, so concurrent
-`reservePort()` calls never return the same port.
+`reservePort()` calls never return the same port (see [ESM and CommonJS](#esm-and-commonjs)
+if the process loads both builds).
 
 ```javascript
 const http = require('http');
@@ -264,6 +265,25 @@ try {
   }
 }
 ```
+
+## ESM and CommonJS
+
+`import` loads `dist/index.js` and `require` loads `dist/index.cjs`. If one process
+loads both, for example your ESM app imports `@oxog/port-finder` and a CommonJS
+dependency requires it, each build has its own state:
+
+- **Validators:** a validator added with `addValidator()` through one build is unknown
+  to the other, so passing its name there rejects with `UNKNOWN_VALIDATOR`. The
+  built-in validators exist in both.
+- **Reservations:** each build skips only the ports reserved through itself. The other
+  build still finds the held socket when it checks the same addresses, but it can
+  return a reserved port for a different `host` (a port reserved on `127.0.0.1` is
+  free on `127.0.0.2`).
+- **Errors:** each build has its own `PortFinderError` class, so `instanceof` fails for
+  errors thrown by the other build. `error.name === 'PortFinderError'` and
+  `error.code` work for both.
+
+Load the package in one format throughout the app.
 
 ## Performance
 

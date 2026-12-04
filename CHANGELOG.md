@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+- README: new "ESM and CommonJS" section. When one process loads both builds (an ESM app imports
+  `@oxog/port-finder` and a CommonJS dependency requires it), each build has its own validator
+  registry, its own set of reserved ports and its own `PortFinderError` class: a validator added
+  through one build is unknown to the other, the other build can return a reserved port when it
+  checks a different `host`, and `instanceof PortFinderError` fails for the other build's errors.
+  The section says to load one format, and to check `error.name`/`error.code` instead of `instanceof`.
+
 ## [1.3.2] - 2026-12-03
 
 ### Fixed
