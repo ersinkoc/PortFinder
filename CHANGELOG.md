@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.3] - 2026-12-04
+
 ### Documentation
 - README: new "ESM and CommonJS" section. When one process loads both builds (an ESM app imports
   `@oxog/port-finder` and a CommonJS dependency requires it), each build has its own validator
